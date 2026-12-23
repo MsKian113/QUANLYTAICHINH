@@ -26584,7 +26584,7 @@ Ví dụ:
                   <label class="block text-[9.5px] font-black text-teal-900 uppercase whitespace-nowrap shrink-0">7. SP Mua</label>
                   <div class="flex items-center gap-1 flex-1 min-w-0 max-w-[210px] justify-center">
                       <span class="text-[9px] font-bold text-teal-800 whitespace-nowrap">Tổng:</span>
-                      <input type="text" id="mua-split-total" inputmode="decimal" placeholder="VD: 3223" onblur="if(this.value.trim()) this.value = evalMathExpression(this.value)" class="flex-1 min-w-[50px] w-16 bg-white border border-teal-300 rounded px-1.5 py-0.5 text-[11px] font-bold text-rose-600 text-right outline-none focus:border-teal-500 shadow-2xs" />
+                      <input type="text" id="mua-split-total" inputmode="text" placeholder="VD: 3223" onkeydown="if(event.key==='Enter'){ event.preventDefault(); this.blur(); }" onblur="if(this.value.trim()) this.value = evalMathExpression(this.value)" class="flex-1 min-w-[50px] w-16 bg-white border border-teal-300 rounded px-1.5 py-0.5 text-[11px] font-bold text-rose-600 text-right outline-none focus:border-teal-500 shadow-2xs" />
                       <button type="button" onclick="splitOrderTotalEvenly('mua')" class="px-1.5 py-0.5 bg-teal-600 hover:bg-teal-700 active:scale-95 text-white rounded text-[9.5px] font-bold cursor-pointer transition whitespace-nowrap shrink-0" title="Tự chia đều tổng tiền cho tất cả SL sản phẩm và tự tách phần dư ±1¥">⚖️ Chia đều</button>
                   </div>
                   <button type="button" onclick="addMuaItem()" class="text-[10px] font-bold text-teal-700 bg-white border border-teal-300 hover:bg-teal-100 transition px-2 py-0.5 rounded cursor-pointer flex items-center gap-0.5 shrink-0 shadow-2xs">➕ Thêm SP</button>
@@ -26652,7 +26652,7 @@ Ví dụ:
                   <label class="block text-[9.5px] font-black text-amber-900 uppercase whitespace-nowrap shrink-0">3. SP Bán</label>
                   <div class="flex items-center gap-1 flex-1 min-w-0 max-w-[210px] justify-center">
                       <span class="text-[9px] font-bold text-amber-800 whitespace-nowrap">Tổng:</span>
-                      <input type="text" id="ban-split-total" inputmode="decimal" placeholder="VD: 3223" onblur="if(this.value.trim()) this.value = evalMathExpression(this.value)" class="flex-1 min-w-[50px] w-16 bg-white border border-amber-300 rounded px-1.5 py-0.5 text-[11px] font-bold text-emerald-700 text-right outline-none focus:border-amber-500 shadow-2xs" />
+                      <input type="text" id="ban-split-total" inputmode="text" placeholder="VD: 3223" onkeydown="if(event.key==='Enter'){ event.preventDefault(); this.blur(); }" onblur="if(this.value.trim()) this.value = evalMathExpression(this.value)" class="flex-1 min-w-[50px] w-16 bg-white border border-amber-300 rounded px-1.5 py-0.5 text-[11px] font-bold text-emerald-700 text-right outline-none focus:border-amber-500 shadow-2xs" />
                       <button type="button" onclick="splitOrderTotalEvenly('ban')" class="px-1.5 py-0.5 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white rounded text-[9.5px] font-bold cursor-pointer transition whitespace-nowrap shrink-0" title="Tự chia đều tổng tiền cho tất cả SL sản phẩm và tự tách phần dư ±1¥">⚖️ Chia đều</button>
                   </div>
                   <button type="button" onclick="addBanItem()" class="text-[10px] font-bold text-amber-700 bg-white border border-amber-300 hover:bg-amber-100 transition px-2 py-0.5 rounded cursor-pointer flex items-center gap-0.5 shrink-0 shadow-2xs">➕ Thêm SP</button>
@@ -32137,8 +32137,18 @@ Ví dụ:
       let str = String(val).trim();
       if (!str) return 0;
 
-      // Xóa tất cả dấu phẩy ngăn cách hàng nghìn (VD: 10,980 -> 10980, 10,000 + 5,000 -> 10000 + 5000)
-      str = str.replace(/,/g, '').trim();
+      // Chuẩn hóa chữ số & toán tử full-width (bàn phím Nhật) và các ký hiệu quen thuộc (x, ×, ÷, :)
+      str = str
+          .replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+          .replace(/＋/g, '+')
+          .replace(/[－−–—]/g, '-')
+          .replace(/[＊×xX]/g, '*')
+          .replace(/[／÷:]/g, '/')
+          .replace(/（/g, '(')
+          .replace(/）/g, ')')
+          .replace(/．/g, '.')
+          .replace(/,/g, '')
+          .trim();
 
       if (/^-?\d+(\.\d+)?$/.test(str)) {
           const num = parseFloat(str) || 0;
@@ -32181,9 +32191,10 @@ Ví dụ:
                          onchange="recalcOrderTotalFromItems('mua')" 
                          class="w-full bg-white border border-slate-300 rounded px-1 py-1 text-xs font-bold text-center outline-none focus:border-teal-500 mua-qty-input">
               </div>
-              <div class="w-20 shrink-0">
-                  <input type="text" inputmode="decimal" value="${defaultPrice}" placeholder="Giá ¥..." 
+              <div class="w-24 shrink-0">
+                  <input type="text" id="mua-price-${id}" inputmode="text" value="${defaultPrice}" placeholder="Giá ¥..." 
                          oninput="recalcOrderTotalFromItems('mua')" 
+                         onkeydown="if(event.key==='Enter'){ event.preventDefault(); this.blur(); }"
                          onblur="if(this.value.trim()){ const ev = evalMathExpression(this.value); if(ev > 0) this.value = ev.toLocaleString(); } recalcOrderTotalFromItems('mua')" 
                          class="w-full bg-white border border-slate-300 rounded px-1.5 py-1 text-xs font-bold text-rose-500 text-right outline-none focus:border-teal-500 mua-price-input">
               </div>
@@ -32490,9 +32501,10 @@ Ví dụ:
                          onchange="updateStockInfoHelper('${id}'); recalcOrderTotalFromItems('ban')" 
                          class="w-full bg-white border border-slate-300 rounded px-1 py-1 text-xs font-bold text-center outline-none focus:border-teal-500 ban-qty-input">
               </div>
-              <div class="w-20 shrink-0">
-                  <input type="text" inputmode="decimal" value="${defaultPrice}" placeholder="Giá bán ¥..." 
+              <div class="w-24 shrink-0">
+                  <input type="text" id="ban-price-${id}" inputmode="text" value="${defaultPrice}" placeholder="Giá bán ¥..." 
                          oninput="recalcOrderTotalFromItems('ban')" 
+                         onkeydown="if(event.key==='Enter'){ event.preventDefault(); this.blur(); }"
                          onblur="if(this.value.trim()){ const ev = evalMathExpression(this.value); if(ev > 0) this.value = ev.toLocaleString(); } recalcOrderTotalFromItems('ban')" 
                          class="w-full bg-white border border-slate-300 rounded px-1.5 py-1 text-xs font-bold text-emerald-600 text-right outline-none focus:border-teal-500 ban-price-input">
               </div>
