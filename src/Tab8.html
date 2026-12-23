@@ -1,0 +1,2048 @@
+<!-- ==================== TAB 8: HÓA MỸ PHẨM & CHECKLIST ==================== -->
+<div class="flex flex-col h-full bg-slate-50">
+  <!-- Header Tab 8 -->
+  <div class="pt-3 pb-3 px-3 sm:px-4 text-white bg-indigo-700 shadow-md flex justify-between items-center z-10 relative shrink-0 gap-1.5 whitespace-nowrap">
+    <div class="flex items-center gap-1.5 shrink-0">
+      <div class="w-6 h-6 bg-pink-400 text-slate-900 rounded-lg flex items-center justify-center text-xs font-bold shadow-xs">🧴</div>
+      <h1 class="text-sm sm:text-base font-bold">Kho Nhà, Món Ăn & Checklist</h1>
+    </div>
+    <div class="flex gap-1.5 items-center shrink-0">
+      <button type="button" onclick="openMiniCalc()" title="Máy tính cầm tay" class="bg-indigo-800/80 hover:bg-indigo-900 active:scale-95 border border-indigo-400 text-white px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-center cursor-pointer shadow-xs">
+        🧮
+      </button>
+      <button onclick="loadSupplies(true); if(typeof loadMealRecipes==='function') loadMealRecipes(true); if(typeof loadQuickChecklistFromServer==='function') loadQuickChecklistFromServer(true);" title="Làm mới dữ liệu" class="bg-indigo-800/80 hover:bg-indigo-900 active:scale-95 border border-indigo-400 text-white px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-center cursor-pointer shadow-xs">
+        🔄
+      </button>
+    </div>
+  </div>
+
+  <div class="p-3 bg-white border-b border-slate-200 shrink-0 space-y-2">
+    <!-- Thanh chuyển đổi 3 Sub-tabs: Kho ở nhà | Món Ăn | Checklist -->
+    <div class="flex bg-slate-100 p-1 rounded-xl gap-1">
+      <button class="flex-1 py-1.5 bg-white text-indigo-700 font-bold rounded-lg text-xs shadow-xs transition cursor-pointer truncate" onclick="switchSupplySubTab('inventory')" id="subTabBtnInv">🧴 Kho ở nhà</button>
+      <button class="flex-1 py-1.5 text-slate-600 font-bold rounded-lg text-xs transition cursor-pointer truncate" onclick="switchSupplySubTab('meals')" id="subTabBtnMeals">🍳 Món Ăn</button>
+      <button class="flex-1 py-1.5 text-slate-600 font-bold rounded-lg text-xs transition cursor-pointer truncate" onclick="switchSupplySubTab('checklist')" id="subTabBtnCheck">🛒 Checklist</button>
+    </div>
+
+    <!-- KHU VỰC 1: HÓA MỸ PHẨM -->
+    <div id="subViewInventory" class="space-y-2">
+      <!-- Dòng 1: Danh sách : nút thêm nút cần mua -->
+      <div class="flex items-center justify-between gap-1.5 flex-wrap">
+        <span class="text-xs font-bold text-slate-700 flex items-center gap-1 shrink-0">
+          <span>📋</span> <span>Danh sách:</span>
+        </span>
+        <div class="flex items-center gap-1.5">
+          <button onclick="openSupplyAddModal()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs active:scale-95 transition cursor-pointer flex items-center gap-1">
+            <span>➕</span> <span>Thêm</span>
+          </button>
+          <button class="py-1.5 px-2.5 bg-slate-100 text-slate-600 rounded-xl text-xs font-bold transition cursor-pointer border border-slate-200/80 hover:bg-slate-200" onclick="switchSupplyView('buy')" id="btnBuySupplies">
+            🛒 Cần mua
+          </button>
+          <button id="btnAddBuyToChecklist" onclick="addNeedBuySuppliesToChecklist()" class="hidden py-1.5 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs active:scale-95 transition cursor-pointer flex items-center gap-1" title="Thêm tất cả món cần mua vào Checklist đi chợ">
+            <span>📝</span> <span>Vào checklist</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Dòng 2: Ô tìm kiếm     Dropdown tìm kiếm -->
+      <div class="flex gap-2 items-center">
+        <div class="flex-1 relative">
+          <input type="text" id="supplySearch" class="w-full px-3 py-1.5 border border-slate-200 rounded-xl text-xs outline-none focus:border-indigo-500 bg-slate-50 focus:bg-white transition" placeholder="🔍 Tìm nhanh tên món..." oninput="filterSupplies()">
+        </div>
+        <div class="w-36 sm:w-44 shrink-0 relative">
+          <select id="supplyGroupFilter" onchange="filterSupplies()" class="w-full py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-bold rounded-xl text-xs outline-none border border-slate-200 transition cursor-pointer truncate">
+            <option value="ALL">📁 Tất cả</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- KHU VỰC 2B: MÓN ĂN & TỰ LỌC NGUYÊN LIỆU CẦN MUA -->
+    <div id="subViewMeals" class="space-y-2 hidden">
+      <div class="flex items-center gap-1.5">
+        <input type="text" id="mealSearch" class="flex-1 px-3 py-1.5 border border-slate-200 rounded-xl text-xs outline-none focus:border-indigo-500 bg-slate-50 focus:bg-white transition" placeholder="🔍 Tìm món ăn hoặc nguyên liệu..." oninput="renderMealRecipes()">
+        <select id="mealCategoryFilter" onchange="renderMealRecipes()" class="w-28 sm:w-36 py-1.5 px-2 bg-slate-100 text-slate-700 font-bold rounded-xl text-xs outline-none border border-slate-200 cursor-pointer truncate shrink-0">
+          <option value="ALL">📁 Tất cả</option>
+          <option value="Món nước">🍜 Món nước</option>
+          <option value="Món mặn">🍖 Món mặn</option>
+          <option value="Canh">🍲 Canh</option>
+          <option value="Món xào">🥬 Món xào</option>
+          <option value="Bữa sáng">🍳 Bữa sáng</option>
+          <option value="Lẩu">🥘 Lẩu</option>
+          <option value="Khác">🍽️ Khác</option>
+        </select>
+        <button type="button" onclick="openMealRecipeModal()" class="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs active:scale-95 transition cursor-pointer flex items-center gap-1 shrink-0 whitespace-nowrap">
+          <span>➕</span> <span>Thêm món</span>
+        </button>
+      </div>
+      <div class="flex items-center justify-between text-[11px] px-0.5 gap-2">
+        <span class="text-slate-500">Đã tích chọn: <b id="mealSelectedCount" class="text-indigo-700">0 món</b></span>
+        <div class="flex items-center gap-2.5">
+          <button type="button" id="btnJumpMealShopping" onclick="scrollToMealShoppingSummary()" class="hidden text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-lg font-bold hover:bg-indigo-100 cursor-pointer transition">🛍️ Xem cần mua</button>
+          <button type="button" onclick="clearSelectedMealRecipes()" class="text-rose-600 font-bold hover:underline cursor-pointer">Bỏ chọn tất cả</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- KHU VỰC 2: CHECKLIST ĐI CHỢ (Hỗ trợ dán văn bản nhiều dòng tự tách) -->
+    <div id="subViewChecklist" class="space-y-1.5 hidden">
+        <!-- Ô nhập / dán danh sách và nút Thêm nằm cùng 1 hàng ngang tinh gọn -->
+        <div class="flex gap-1.5 items-center">
+          <textarea id="quickCheckInput" rows="1" class="flex-1 px-2.5 py-2 border border-slate-200 rounded-xl text-xs outline-none focus:border-teal-500 bg-slate-50 focus:bg-white resize-none transition h-[36px]" placeholder="Nhập hoặc dán món..." onkeypress="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); addQuickCheckItem(); }"></textarea>
+          <button onclick="addQuickCheckItem()" class="px-3.5 h-[36px] bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold shadow-xs active:scale-95 transition cursor-pointer flex items-center justify-center gap-1 shrink-0">
+            <span>➕</span> <span>Thêm</span>
+          </button>
+        </div>
+
+      <!-- Thanh công cụ lọc & xóa nhanh tinh gọn -->
+      <div class="flex justify-between items-center text-[10.5px] text-slate-500 px-1 pt-1 border-t border-slate-100">
+        <span id="quickCheckCounter" class="font-bold text-teal-700">Đã mua: 0 / 0</span>
+        <div class="flex items-center gap-3">
+          <button onclick="clearCheckedItems()" class="text-rose-600 font-bold hover:underline cursor-pointer flex items-center gap-1">
+            <span>🧹</span> <span>Xóa mục đã mua</span>
+          </button>
+          <button onclick="clearAllQuickCheckItems()" class="text-slate-400 font-bold hover:text-rose-600 hover:underline cursor-pointer">
+            ✕ Xóa hết
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+  
+  <!-- Danh sách hiển thị Tồn kho -->
+  <div id="suppliesList" class="flex-1 overflow-y-auto p-3 space-y-2 scroll-touch custom-scroll pb-24">
+    <p class="text-center text-xs text-slate-400 py-6">Đang tải dữ liệu kho...</p>
+  </div>
+
+  <!-- Danh sách hiển thị Món Ăn & Tự Lọc Cần Mua -->
+  <div id="mealsWorkspaceContainer" class="flex-1 overflow-y-auto p-3 space-y-2.5 scroll-touch custom-scroll pb-24 hidden">
+    <!-- Danh sách các món ăn -->
+    <div id="mealRecipesList" class="space-y-2">
+      <p class="text-center text-xs text-slate-400 py-6">Đang tải danh sách món ăn...</p>
+    </div>
+
+    <!-- Khung tổng hợp Nguyên liệu cần mua (chỉ hiện sau khi tích chọn >= 1 món) -->
+    <div id="mealShoppingSummaryCard" class="hidden bg-white border border-indigo-200 rounded-2xl p-3 shadow-xs space-y-2">
+      <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+        <div class="min-w-0">
+          <div class="text-xs font-bold text-slate-800 flex items-center gap-1">
+            <span>🛍️</span> <span>Nguyên liệu cần mua</span>
+            <span id="mealNeedBuyBadge" class="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-rose-50 text-rose-700 border border-rose-200">0 món</span>
+          </div>
+          <div class="text-[10px] text-slate-500">Tự so sánh với tồn kho hiện tại trong <b>Kho ở nhà</b></div>
+        </div>
+        <button type="button" onclick="pushMealNeedBuyToChecklist()" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-[11px] font-bold shadow-xs cursor-pointer transition flex items-center gap-1 shrink-0 whitespace-nowrap">
+          <span>📝</span> <span>Vào checklist</span>
+        </button>
+      </div>
+      <div id="mealNeedBuyList" class="space-y-1"></div>
+      <details id="mealAlreadyHaveDetails" class="bg-slate-50 border border-slate-200/80 rounded-xl p-2">
+        <summary id="mealAlreadyHaveSummary" class="text-[11px] font-bold text-emerald-700 cursor-pointer select-none">✅ Đã có trong Kho (0 món) — tự ẩn</summary>
+        <div id="mealAlreadyHaveList" class="mt-1.5 space-y-1"></div>
+      </details>
+    </div>
+  </div>
+
+  <!-- Danh sách hiển thị Checklist Đi Chợ -->
+  <div id="quickCheckListContainer" class="flex-1 overflow-y-auto p-3 space-y-2 scroll-touch custom-scroll pb-24 hidden">
+    <!-- Các item check list sẽ render ở đây -->
+  </div>
+</div>
+
+<!-- Modal Thêm món mới vào kho -->
+<div id="modal-supply-add" class="modal-overlay">
+  <div class="modal-content max-w-[365px] space-y-3 rounded-2xl border-t-4 border-indigo-600 p-4 shadow-2xl bg-white">
+    <div class="flex justify-between items-center border-b pb-2">
+      <h3 class="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+        <span>📦</span> <span>Thêm món mới vào kho</span>
+      </h3>
+      <button onclick="closeSupplyAddModal()" class="text-slate-400 font-bold text-lg cursor-pointer hover:text-slate-600">&times;</button>
+    </div>
+    <div>
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">Tên món (ItemName):</label>
+      <input type="text" id="supply-input-name" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none focus:border-indigo-500" placeholder="VD: Nước giặt, Xì dầu...">
+    </div>
+    <div>
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">Nhóm (Category):</label>
+      <input type="text" id="supply-input-group" list="supply-group-list" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none focus:border-indigo-500" placeholder="Nhập nhóm hoặc chọn gợi ý...">
+      <datalist id="supply-group-list"></datalist>
+    </div>
+    <div class="flex gap-2">
+      <div class="flex-1">
+        <label class="block text-[11px] font-bold text-slate-600 mb-1">Còn lại (Stock):</label>
+        <input type="number" id="supply-input-stock" value="1" min="0" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none focus:border-indigo-500">
+      </div>
+      <div class="flex-1">
+        <label class="block text-[11px] font-bold text-slate-600 mb-1">Tối thiểu (Min):</label>
+        <input type="number" id="supply-input-min" value="1" min="0" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none focus:border-indigo-500">
+      </div>
+    </div>
+    <div class="flex gap-2 pt-2">
+      <button onclick="closeSupplyAddModal()" class="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold cursor-pointer transition">Hủy</button>
+      <button onclick="submitNewSupplyItem()" class="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold cursor-pointer shadow-sm transition">Lưu món</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Chi tiết / Sửa / Xóa sản phẩm -->
+<div id="modal-supply-detail" class="modal-overlay">
+  <div class="modal-content max-w-[365px] space-y-3 rounded-2xl border-t-4 border-indigo-600 p-4 shadow-2xl bg-white">
+    <div class="flex justify-between items-center border-b pb-2">
+      <h3 class="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+        <span>✏️</span> <span>Chi tiết sản phẩm</span>
+      </h3>
+      <button onclick="closeSupplyDetailModal()" class="text-slate-400 font-bold text-lg cursor-pointer hover:text-slate-600">&times;</button>
+    </div>
+    
+    <input type="hidden" id="edit-supply-row-index">
+    
+    <div>
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">Tên món (ItemName):</label>
+      <input type="text" id="edit-supply-name" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none focus:border-indigo-500">
+    </div>
+    <div>
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">Nhóm (Category):</label>
+      <input type="text" id="edit-supply-group" list="supply-group-list" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none focus:border-indigo-500" placeholder="Nhập nhóm hoặc chọn gợi ý...">
+    </div>
+    <div class="flex gap-2">
+      <div class="flex-1">
+        <label class="block text-[11px] font-bold text-slate-600 mb-1">Còn lại (Stock):</label>
+        <input type="number" id="edit-supply-stock" min="0" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none focus:border-indigo-500">
+      </div>
+      <div class="flex-1">
+        <label class="block text-[11px] font-bold text-slate-600 mb-1">Tối thiểu (Min):</label>
+        <input type="number" id="edit-supply-min" min="0" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none focus:border-indigo-500">
+      </div>
+    </div>
+    <div class="flex gap-2 pt-2">
+      <button onclick="closeSupplyDetailModal()" class="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold cursor-pointer transition">Hủy</button>
+      <button onclick="saveSupplyItemDetails()" class="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold cursor-pointer shadow-sm transition">Lưu thay đổi</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Thêm / Sửa Món Ăn -->
+<div id="modal-meal-recipe" class="modal-overlay">
+  <div class="modal-content max-w-[420px] w-full space-y-2.5 rounded-2xl border-t-4 border-indigo-600 p-4 shadow-2xl bg-white max-h-[88vh] flex flex-col overflow-hidden">
+    <div class="flex justify-between items-center border-b pb-2 shrink-0">
+      <h3 id="meal-modal-title" class="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+        <span>🍳</span> <span>Thêm món ăn mới</span>
+      </h3>
+      <button type="button" onclick="closeModal('modal-meal-recipe')" class="text-slate-400 font-bold text-lg cursor-pointer hover:text-slate-600">&times;</button>
+    </div>
+
+    <div class="space-y-2.5 overflow-y-auto flex-1 pr-0.5 pb-20">
+      <input type="hidden" id="meal-edit-id" value="">
+      <div class="grid grid-cols-3 gap-2">
+        <div class="col-span-2">
+          <label class="block text-[10.5px] font-bold text-slate-600 mb-0.5">Tên món ăn:</label>
+          <input type="text" id="meal-input-name" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500" placeholder="VD: Mỳ Quảng, Bún Bò...">
+        </div>
+        <div>
+          <label class="block text-[10.5px] font-bold text-slate-600 mb-0.5">Nhóm:</label>
+          <select id="meal-input-category" class="w-full border border-slate-300 rounded-xl px-2 py-1.5 text-xs font-bold text-slate-700 bg-slate-50 outline-none focus:border-indigo-500">
+            <option value="Món nước">Món nước</option>
+            <option value="Món mặn">Món mặn</option>
+            <option value="Canh">Canh</option>
+            <option value="Món xào">Món xào</option>
+            <option value="Bữa sáng">Bữa sáng</option>
+            <option value="Lẩu">Lẩu</option>
+            <option value="Khác">Khác</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="block text-[10.5px] font-bold text-slate-600 mb-0.5">🍽️ Thành phẩm (1 mẻ):</label>
+          <input type="text" id="meal-input-yield" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-indigo-700 outline-none focus:border-indigo-500 bg-indigo-50/30 focus:bg-white" placeholder="VD: 4 phần, 6 hộp, 12 cái...">
+        </div>
+        <div>
+          <label class="block text-[10.5px] font-bold text-slate-600 mb-0.5">📝 Ghi chú / Cách làm:</label>
+          <input type="text" id="meal-input-note" class="w-full border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500" placeholder="VD: Hầm 45p, trữ đông...">
+        </div>
+      </div>
+
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label class="text-[10.5px] font-bold text-slate-600">Nguyên liệu <span class="font-normal text-slate-400">(Tên · SL · ĐVT)</span>:</label>
+          <button type="button" onclick="addMealIngredientRow('', '', '', true)" class="px-2 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[10.5px] font-bold cursor-pointer transition flex items-center gap-0.5 active:scale-95">
+            <span>➕</span> <span>Thêm nguyên liệu</span>
+          </button>
+        </div>
+        <datalist id="meal-supply-datalist"></datalist>
+        <div id="meal-ingredients-rows" class="space-y-1.5"></div>
+      </div>
+    </div>
+
+    <div class="flex gap-2 pt-2 border-t border-slate-100 shrink-0">
+      <button type="button" onclick="closeModal('modal-meal-recipe')" class="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold cursor-pointer transition">Hủy</button>
+      <button type="button" id="btn-save-meal-recipe" onclick="submitMealRecipe()" class="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold cursor-pointer shadow-sm transition">Lưu món ăn</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  let allSupplies = [];
+  let currentSupplyView = 'all';
+
+  // --- QUẢN LÝ CHUYỂN ĐỔI 3 SUB-TABS (KHO <-> MÓN ĂN <-> CHECKLIST) ---
+  function switchSupplySubTab(type) {
+    const invView = document.getElementById('subViewInventory');
+    const mealsView = document.getElementById('subViewMeals');
+    const checkView = document.getElementById('subViewChecklist');
+    const invList = document.getElementById('suppliesList');
+    const mealsList = document.getElementById('mealsWorkspaceContainer');
+    const checkList = document.getElementById('quickCheckListContainer');
+    const btnInv = document.getElementById('subTabBtnInv');
+    const btnMeals = document.getElementById('subTabBtnMeals');
+    const btnCheck = document.getElementById('subTabBtnCheck');
+
+    const idleCls = "flex-1 py-1.5 text-slate-600 font-bold rounded-lg text-xs transition cursor-pointer truncate";
+    if (invView) invView.classList.toggle('hidden', type !== 'inventory');
+    if (mealsView) mealsView.classList.toggle('hidden', type !== 'meals');
+    if (checkView) checkView.classList.toggle('hidden', type !== 'checklist');
+    if (invList) invList.classList.toggle('hidden', type !== 'inventory');
+    if (mealsList) mealsList.classList.toggle('hidden', type !== 'meals');
+    if (checkList) checkList.classList.toggle('hidden', type !== 'checklist');
+
+    if (btnInv) btnInv.className = type === 'inventory' ? "flex-1 py-1.5 bg-white text-indigo-700 font-bold rounded-lg text-xs shadow-xs transition cursor-pointer truncate" : idleCls;
+    if (btnMeals) btnMeals.className = type === 'meals' ? "flex-1 py-1.5 bg-white text-indigo-700 font-bold rounded-lg text-xs shadow-xs transition cursor-pointer truncate" : idleCls;
+    if (btnCheck) btnCheck.className = type === 'checklist' ? "flex-1 py-1.5 bg-white text-teal-700 font-bold rounded-lg text-xs shadow-xs transition cursor-pointer truncate" : idleCls;
+
+    if (type === 'meals') {
+      loadMealRecipes(false);
+    } else if (type === 'checklist') {
+      renderQuickCheckList();
+      if (typeof loadQuickChecklistFromServer === 'function') loadQuickChecklistFromServer(false);
+    }
+  }
+
+  // --- LOGIC KHO (SUPPLIES) ---
+  function getTab8TenantKey(key) {
+    const tid = window.CURRENT_USER_SS_ID ? window.CURRENT_USER_SS_ID.slice(-8) : "default";
+    return key + "_" + tid;
+  }
+
+  function applySuppliesData(data) {
+    if (Array.isArray(data)) {
+      allSupplies = data;
+      try {
+        const k = getTab8TenantKey('tab8_supplies_local');
+        localStorage.setItem(k, JSON.stringify(data));
+      } catch(e) {}
+      updateSupplyGroupDropdown();
+      renderSupplies();
+      if (typeof renderMealRecipes === 'function') renderMealRecipes();
+    }
+  }
+
+  window.clearTab8Data = function() {
+    allSupplies = [];
+    allMealRecipes = [];
+    selectedMealIds.clear();
+    forceBuyMealIngKeys.clear();
+    currentSupplyView = 'all';
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith('tab8_') || k.startsWith('APP_QUICK_CHECKLIST'))) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch(e) {}
+    renderSupplies();
+    renderQuickCheckList();
+  };
+
+  function loadSupplies(forceRefresh) {
+    const container = document.getElementById('suppliesList');
+    if (forceRefresh) {
+      allSupplies = [];
+    }
+
+    // Nếu trong RAM đã có data, hiển thị ngay lập tức (0ms)
+    if (allSupplies && allSupplies.length > 0) {
+      updateSupplyGroupDropdown();
+      renderSupplies();
+    } else {
+      // Thử đọc từ localStorage theo đúng tenant
+      try {
+        const k = getTab8TenantKey('tab8_supplies_local');
+        let local = localStorage.getItem(k);
+        if (!local && !window.CURRENT_USER_SS_ID) {
+          local = localStorage.getItem('tab8_supplies_local');
+        }
+        if (local) {
+          const parsed = JSON.parse(local);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            allSupplies = parsed;
+            updateSupplyGroupDropdown();
+            renderSupplies();
+          }
+        }
+      } catch(e) {}
+    }
+
+    if (container && (!allSupplies || allSupplies.length === 0)) {
+      container.innerHTML = '<p class="text-center text-xs text-slate-400 py-6">Đang tải dữ liệu kho...</p>';
+    }
+
+    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getSuppliesData === 'function') {
+      google.script.run.withSuccessHandler(function(data) {
+        applySuppliesData(data || []);
+      }).withFailureHandler(function(err) {
+        if (container && (!allSupplies || allSupplies.length === 0)) {
+          container.innerHTML = '<p class="text-center text-xs text-rose-500 py-6">❌ Lỗi tải kho: ' + (err ? err.message : '') + '</p>';
+        }
+      }).getSuppliesData(!!forceRefresh, window.CURRENT_USER_SS_ID || null);
+    }
+  }
+
+  function switchSupplyView(view) {
+    if (view === 'buy' && currentSupplyView === 'buy') {
+      currentSupplyView = 'all'; // Toggle trở lại tất cả nếu bấm lại
+    } else {
+      currentSupplyView = view;
+    }
+
+    const btnBuy = document.getElementById('btnBuySupplies');
+    const btnAddChecklist = document.getElementById('btnAddBuyToChecklist');
+    if (btnBuy) {
+      if (currentSupplyView === 'buy') {
+        btnBuy.className = "py-1.5 px-3 bg-rose-600 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer active:scale-95 flex items-center gap-1";
+        btnBuy.innerHTML = "<span>🛒</span> <span>Đang lọc: Cần mua</span>";
+        if (btnAddChecklist) btnAddChecklist.classList.remove('hidden');
+      } else {
+        btnBuy.className = "py-1.5 px-3 bg-slate-100 text-slate-600 rounded-xl text-xs font-bold transition cursor-pointer border border-slate-200/80 hover:bg-slate-200 active:scale-95 flex items-center gap-1";
+        btnBuy.innerHTML = "<span>🛒</span> <span>Cần mua</span>";
+        if (btnAddChecklist) btnAddChecklist.classList.add('hidden');
+      }
+    }
+    renderSupplies();
+  }
+
+  // Thứ tự ưu tiên sắp xếp theo khu vực/nhóm: Bếp -> Toilet/Tolet -> Tắm -> Giặt -> Khác
+  function getSupplyGroupPriority(groupName) {
+    const g = String(groupName || '').toLowerCase().trim();
+    if (g.includes('bep') || g.includes('bếp')) return 1;
+    if (g.includes('tolet') || g.includes('toilet') || g.includes('ve sinh') || g.includes('vệ sinh') || g.includes('wc')) return 2;
+    if (g.includes('tam') || g.includes('tắm')) return 3;
+    if (g.includes('giat') || g.includes('giặt')) return 4;
+    return 99; // Các nhóm khác
+  }
+
+  // Cập nhật danh sách các nhóm vào dropdown bộ lọc
+  function updateSupplyGroupDropdown() {
+    const sel = document.getElementById('supplyGroupFilter');
+    if (!sel) return;
+    const currentVal = sel.value || 'ALL';
+
+    // Lấy danh sách nhóm duy nhất từ database
+    const groupsSet = new Set();
+    allSupplies.forEach(item => {
+      const g = String(item.group || '').trim();
+      if (g) groupsSet.add(g);
+    });
+
+    const sortedGroups = Array.from(groupsSet).sort((a, b) => {
+      let pA = getSupplyGroupPriority(a);
+      let pB = getSupplyGroupPriority(b);
+      if (pA !== pB) return pA - pB;
+      return a.localeCompare(b);
+    });
+
+    let optHtml = '<option value="ALL">📁 Tất cả</option>';
+    sortedGroups.forEach(g => {
+      let icon = '🏷️';
+      const gLower = g.toLowerCase();
+      if (gLower.includes('bep') || gLower.includes('bếp')) icon = '🍳';
+      else if (gLower.includes('tolet') || gLower.includes('toilet') || gLower.includes('ve sinh') || gLower.includes('vệ sinh') || gLower.includes('wc')) icon = '🚽';
+      else if (gLower.includes('tam') || gLower.includes('tắm')) icon = '🚿';
+      else if (gLower.includes('giat') || gLower.includes('giặt')) icon = '🧺';
+      else if (gLower.includes('gia vi') || gLower.includes('gia vị')) icon = '🧂';
+      else if (gLower.includes('my pham') || gLower.includes('mỹ phẩm')) icon = '💄';
+      else if (gLower.includes('tay rua') || gLower.includes('tẩy rửa')) icon = '🧼';
+      else if (gLower.includes('do dung') || gLower.includes('đồ dùng')) icon = '🪥';
+      else icon = '📦';
+      optHtml += `<option value="${g}">${icon} ${g}</option>`;
+    });
+
+    sel.innerHTML = optHtml;
+    if (sortedGroups.includes(currentVal) || currentVal === 'ALL') {
+      sel.value = currentVal;
+    } else {
+      sel.value = 'ALL';
+    }
+  }
+
+  function renderSupplies() {
+    const searchInput = document.getElementById('supplySearch');
+    const keyword = searchInput ? (searchInput.value || "").toLowerCase().trim() : "";
+    const groupFilter = document.getElementById('supplyGroupFilter') ? document.getElementById('supplyGroupFilter').value : 'ALL';
+    const container = document.getElementById('suppliesList');
+    if (!container) return;
+    container.innerHTML = '';
+
+    let filtered = allSupplies.filter(item => {
+      let matchName = (item.name || "").toLowerCase().includes(keyword);
+      let matchGroupKeyword = (item.group || "").toLowerCase().includes(keyword);
+      let isNeedBuy = Number(item.current) <= Number(item.min);
+      
+      if (currentSupplyView === 'buy' && !isNeedBuy) return false;
+      if (groupFilter !== 'ALL' && item.group !== groupFilter) return false;
+      return matchName || matchGroupKeyword;
+    });
+
+    if (filtered.length === 0) {
+      container.innerHTML = '<p class="text-center text-xs text-slate-400 py-8">Không tìm thấy món đồ nào phù hợp.</p>';
+      return;
+    }
+
+    // Sắp xếp phân theo khu vực nhóm: Bếp -> Toilet -> Tắm -> Giặt -> Nhóm khác
+    filtered.sort((a, b) => {
+      let pA = getSupplyGroupPriority(a.group);
+      let pB = getSupplyGroupPriority(b.group);
+      if (pA !== pB) return pA - pB;
+      // Cùng mức ưu tiên thì xếp theo tên nhóm
+      let gComp = String(a.group || '').localeCompare(String(b.group || ''));
+      if (gComp !== 0) return gComp;
+      // Cùng nhóm thì xếp theo tên món
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+
+    // Phân nhóm và giữ nguyên thứ tự (hoặc theo thứ tự tùy chỉnh của người dùng)
+    const grouped = {};
+    filtered.forEach(item => {
+      const grp = String(item.group || 'Khác').trim() || 'Khác';
+      if (!grouped[grp]) grouped[grp] = [];
+      grouped[grp].push(item);
+    });
+
+    // Render gom theo từng nhóm trong 1 hộp khung duy nhất với divide-y (giống hệt danh sách Tab 2)
+    Object.keys(grouped).forEach(grpName => {
+      const itemsInGroup = grouped[grpName];
+
+      let grpIcon = '🏷️';
+      const gLower = grpName.toLowerCase();
+      if (gLower.includes('bep') || gLower.includes('bếp')) grpIcon = '🍳 Bếp';
+      else if (gLower.includes('tolet') || gLower.includes('toilet') || gLower.includes('ve sinh') || gLower.includes('vệ sinh') || gLower.includes('wc')) grpIcon = '🚽 Toilet';
+      else if (gLower.includes('tam') || gLower.includes('tắm')) grpIcon = '🚿 Tắm';
+      else if (gLower.includes('giat') || gLower.includes('giặt')) grpIcon = '🧺 Giặt';
+      else if (gLower.includes('gia vi') || gLower.includes('gia vị')) grpIcon = '🧂 Gia vị';
+      else if (gLower.includes('my pham') || gLower.includes('mỹ phẩm')) grpIcon = '💄 Mỹ phẩm';
+      else if (gLower.includes('tay rua') || gLower.includes('tẩy rửa')) grpIcon = '🧼 Tẩy rửa';
+      else if (gLower.includes('do dung') || gLower.includes('đồ dùng')) grpIcon = '🪥 Đồ dùng';
+      else grpIcon = `📦 ${grpName}`;
+
+      const grpCard = document.createElement('div');
+      grpCard.className = 'bg-white border border-slate-200/90 rounded-xl overflow-hidden shadow-2xs mb-2';
+
+      // Header của nhóm
+      const grpHeader = document.createElement('div');
+      grpHeader.className = 'bg-slate-100/90 px-2.5 py-1.5 border-b border-slate-200/80 flex justify-between items-center text-[10px] font-bold text-slate-700';
+      grpHeader.innerHTML = `
+        <span class="flex items-center gap-1">${grpIcon}</span>
+        <span class="text-[10px] text-slate-500 font-semibold">${itemsInGroup.length} món</span>
+      `;
+      grpCard.appendChild(grpHeader);
+
+      // Thân nhóm chứa các dòng sản phẩm, ngăn cách bởi đường line divide-y mỏng
+      const itemsBody = document.createElement('div');
+      itemsBody.className = 'divide-y divide-slate-100';
+      itemsBody.setAttribute('data-group', grpName);
+
+      itemsInGroup.forEach(item => {
+        let isNeedBuy = Number(item.current) <= Number(item.min);
+        let row = document.createElement('div');
+        row.className = `supply-drag-row px-2.5 py-1.5 hover:bg-slate-50/70 transition flex justify-between items-center gap-1.5 ${isNeedBuy && currentSupplyView === 'all' ? 'bg-rose-50/30' : ''}`;
+        row.setAttribute('draggable', 'true');
+        row.setAttribute('data-row-index', item.rowIndex);
+
+        row.innerHTML = `
+          <!-- Icon tay cầm kéo thả (Drag Handle) -->
+          <div class="drag-handle text-slate-300 hover:text-slate-600 cursor-grab active:cursor-grabbing px-0.5 select-none text-xs touch-none" title="Giữ và kéo để đổi vị trí">⋮⋮</div>
+
+          <!-- Vùng thông tin tên & badge trạng thái -->
+          <div class="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer truncate" onclick="openSupplyDetailModal(${item.rowIndex})" title="Bấm để sửa chi tiết">
+            <span class="text-xs font-medium text-slate-800 truncate">${item.name}</span>
+            ${isNeedBuy ? '<span class="text-[8.5px] bg-rose-100 text-rose-700 font-bold px-1.5 py-0.2 rounded border border-rose-200 shrink-0">⚠️ ≤' + item.min + '</span>' : ''}
+          </div>
+
+          <!-- Cụm tăng giảm số lượng & xóa nhỏ gọn -->
+          <div class="flex items-center gap-1 shrink-0">
+            ${isNeedBuy ? `
+              <button onclick="event.stopPropagation(); addSingleSupplyToChecklist('${String(item.name || '').replace(/'/g, "\\'")}')" class="w-5 h-5 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-700 font-bold text-[10px] flex items-center justify-center active:scale-90 transition cursor-pointer" title="Thêm vào Checklist đi chợ">🛒</button>
+            ` : ''}
+            <button onclick="event.stopPropagation(); updateSupplyQty(${item.rowIndex}, -1)" class="w-5 h-5 rounded-full bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 font-extrabold text-[11px] flex items-center justify-center active:scale-90 transition cursor-pointer" title="Giảm 1">−</button>
+            <span class="text-xs font-black text-slate-800 min-w-[18px] text-center" id="supply-qty-${item.rowIndex}">${item.current}</span>
+            <button onclick="event.stopPropagation(); updateSupplyQty(${item.rowIndex}, 1)" class="w-5 h-5 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-600 font-extrabold text-[11px] flex items-center justify-center active:scale-90 transition cursor-pointer" title="Tăng 1">+</button>
+            
+            <button onclick="event.stopPropagation(); deleteSupplyItemDirect(${item.rowIndex}, '${String(item.name || '').replace(/'/g, "\\'")}')" class="w-5 h-5 rounded-full text-slate-300 hover:text-rose-600 hover:bg-rose-50 font-bold text-[10px] flex items-center justify-center transition cursor-pointer ml-0.5" title="Xóa món">✕</button>
+          </div>
+        `;
+
+        // Gắn sự kiện Drag & Drop (HTML5 Desktop)
+        row.addEventListener('dragstart', handleDragStart);
+        row.addEventListener('dragover', handleDragOver);
+        row.addEventListener('drop', handleDrop);
+        row.addEventListener('dragend', handleDragEnd);
+
+        // Gắn sự kiện Touch Drag (Mobile)
+        bindTouchDragEvents(row);
+
+        itemsBody.appendChild(row);
+      });
+
+      grpCard.appendChild(itemsBody);
+      container.appendChild(grpCard);
+    });
+  }
+
+  // --- LOGIC KÉO THẢ SẮP XẾP VỊ TRÍ (DRAG & DROP) ---
+  let draggedRow = null;
+
+  function handleDragStart(e) {
+    draggedRow = this;
+    this.classList.add('opacity-40', 'bg-indigo-50/50');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', this.getAttribute('data-row-index'));
+  }
+
+  function handleDragOver(e) {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const target = this;
+    if (target && target !== draggedRow && target.classList.contains('supply-drag-row')) {
+      const parent = target.parentNode;
+      if (draggedRow && draggedRow.parentNode === parent) {
+        const bounding = target.getBoundingClientRect();
+        const offset = e.clientY - bounding.top;
+        if (offset > bounding.height / 2) {
+          parent.insertBefore(draggedRow, target.nextSibling);
+        } else {
+          parent.insertBefore(draggedRow, target);
+        }
+      }
+    }
+  }
+
+  function handleDrop(e) {
+    e.preventDefault();
+  }
+
+  function handleDragEnd() {
+    if (draggedRow) {
+      draggedRow.classList.remove('opacity-40', 'bg-indigo-50/50');
+    }
+    draggedRow = null;
+    commitNewSupplyOrder();
+  }
+
+  // Hỗ trợ kéo thả trên màn hình cảm ứng điện thoại (Touch Drag)
+  function bindTouchDragEvents(rowEl) {
+    const handle = rowEl.querySelector('.drag-handle');
+    if (!handle) return;
+
+    let touchStartY = 0;
+    let isDragging = false;
+    let currentOverRow = null;
+
+    handle.addEventListener('touchstart', function(e) {
+      touchStartY = e.touches[0].clientY;
+      isDragging = true;
+      draggedRow = rowEl;
+      rowEl.classList.add('opacity-50', 'bg-indigo-50');
+    }, { passive: true });
+
+    handle.addEventListener('touchmove', function(e) {
+      if (!isDragging || !draggedRow) return;
+      const touchY = e.touches[0].clientY;
+      const touchX = e.touches[0].clientX;
+
+      // Tìm phần tử nằm dưới ngón tay
+      const elemBelow = document.elementFromPoint(touchX, touchY);
+      if (!elemBelow) return;
+      const overRow = elemBelow.closest('.supply-drag-row');
+
+      if (overRow && overRow !== draggedRow && overRow.parentNode === draggedRow.parentNode) {
+        currentOverRow = overRow;
+        const bounding = overRow.getBoundingClientRect();
+        const offset = touchY - bounding.top;
+        if (offset > bounding.height / 2) {
+          overRow.parentNode.insertBefore(draggedRow, overRow.nextSibling);
+        } else {
+          overRow.parentNode.insertBefore(draggedRow, overRow);
+        }
+      }
+    }, { passive: true });
+
+    handle.addEventListener('touchend', function() {
+      if (isDragging && draggedRow) {
+        draggedRow.classList.remove('opacity-50', 'bg-indigo-50');
+        isDragging = false;
+        draggedRow = null;
+        commitNewSupplyOrder();
+      }
+    });
+  }
+
+  // Lưu thứ tự mới sau khi kéo thả xong
+  function commitNewSupplyOrder() {
+    const allRows = document.querySelectorAll('.supply-drag-row');
+    if (!allRows || allRows.length === 0) return;
+
+    const newOrderedSupplies = [];
+    allRows.forEach((r, idx) => {
+      const rIdx = parseInt(r.getAttribute('data-row-index'), 10);
+      const found = allSupplies.find(x => x.rowIndex === rIdx);
+      if (found) {
+        newOrderedSupplies.push({
+          name: found.name,
+          group: found.group,
+          current: found.current,
+          min: found.min
+        });
+      }
+    });
+
+    if (newOrderedSupplies.length === 0) return;
+
+    // Cập nhật lại allSupplies với rowIndex mới (1-indexed, hàng đầu tiên là hàng 2)
+    allSupplies = newOrderedSupplies.map((it, i) => ({
+      ...it,
+      rowIndex: i + 2
+    }));
+
+    if (typeof showToast === 'function') showToast("⚡ Đã lưu thứ tự sắp xếp mới!");
+
+    // Đồng bộ lên Google Sheets
+    if (typeof google !== 'undefined' && google.script && google.script.run) {
+      google.script.run.withSuccessHandler(function(res) {
+        if (!res || !res.success) {
+          if (typeof showToast === 'function') showToast("❌ Lỗi lưu thứ tự: " + (res ? res.message : ""), true);
+        }
+      }).withFailureHandler(function(err) {
+        if (typeof showToast === 'function') showToast("❌ Lỗi lưu thứ tự: " + (err ? err.message : ""), true);
+      }).reorderSuppliesSheet(newOrderedSupplies, window.CURRENT_USER_SS_ID || null);
+    }
+  }
+
+  // Hàm xóa trực tiếp khi bấm nút ✕ bên ngoài
+  function deleteSupplyItemDirect(rowIndex, itemName) {
+    const doDelete = function() {
+      if (typeof google !== 'undefined' && google.script && google.script.run) {
+        google.script.run.withSuccessHandler(function(res) {
+          if (res && res.success) {
+            if (typeof showToast === 'function') showToast(`✅ Đã xóa món "${itemName}"!`);
+            loadSupplies(); // Tải lại danh sách
+          } else {
+            alert('Lỗi: ' + (res ? res.message : 'Không xác định'));
+          }
+        }).withFailureHandler(function(err) {
+          alert('Lỗi xóa: ' + (err ? err.message : ''));
+        }).deleteSupplyItem(rowIndex, window.CURRENT_USER_SS_ID || null);
+      }
+    };
+
+    if (typeof showConfirmModal === 'function') {
+      showConfirmModal({
+        title: 'Xóa món khỏi kho',
+        message: `Bạn có chắc chắn muốn xóa "${itemName}" khỏi kho không?`,
+        confirmText: 'Xóa ngay',
+        confirmColor: 'bg-rose-600',
+        onConfirm: doDelete
+      });
+    } else {
+      if (confirm(`Bạn có chắc chắn muốn xóa "${itemName}" khỏi kho không?`)) {
+        doDelete();
+      }
+    }
+  }
+
+  function filterSupplies() {
+    renderSupplies();
+  }
+
+  function updateSupplyQty(rowIndex, delta) {
+    let item = allSupplies.find(x => x.rowIndex === rowIndex);
+    if (!item) return;
+
+    let currentVal = parseInt(item.current, 10) || 0;
+    let newVal = currentVal + delta;
+    if (newVal < 0) newVal = 0;
+    
+    // Cập nhật ngay vào data local
+    item.current = newVal;
+
+    // Tự động re-render lại UI ngay lập tức để cập nhật trạng thái "Cần mua", badge cảnh báo và lọc đúng
+    renderSupplies();
+
+    if (typeof google !== 'undefined' && google.script && google.script.run) {
+      google.script.run.withSuccessHandler(function(res) {
+        if (!res || !res.success) {
+          loadSupplies(); // Rollback nếu lỗi
+        } else {
+          item.current = res.newVal;
+          renderSupplies();
+        }
+      }).withFailureHandler(function() {
+        loadSupplies();
+      }).updateSupplyQuantity(rowIndex, delta, window.CURRENT_USER_SS_ID || null);
+    }
+  }
+
+  function openSupplyAddModal() {
+    if (typeof openModal === 'function') openModal('modal-supply-add');
+    else {
+      const m = document.getElementById('modal-supply-add');
+      if (m) m.classList.add('active');
+    }
+    if (typeof google !== 'undefined' && google.script && google.script.run) {
+      google.script.run.withSuccessHandler(function(categories) {
+        let datalist = document.getElementById('supply-group-list');
+        if (!datalist) return;
+        datalist.innerHTML = '';
+        (categories || []).forEach(cat => {
+          let option = document.createElement('option');
+          option.value = cat;
+          datalist.appendChild(option);
+        });
+      }).getExistingCategories(window.CURRENT_USER_SS_ID || null);
+    }
+  }
+
+  function closeSupplyAddModal() {
+    if (typeof closeModal === 'function') closeModal('modal-supply-add');
+    else {
+      const m = document.getElementById('modal-supply-add');
+      if (m) m.classList.remove('active');
+    }
+    const nameInput = document.getElementById('supply-input-name');
+    const groupInput = document.getElementById('supply-input-group');
+    const stockInput = document.getElementById('supply-input-stock');
+    const minInput = document.getElementById('supply-input-min');
+    if (nameInput) nameInput.value = '';
+    if (groupInput) groupInput.value = '';
+    if (stockInput) stockInput.value = '1';
+    if (minInput) minInput.value = '1';
+  }
+
+  function submitNewSupplyItem() {
+    const nameInput = document.getElementById('supply-input-name');
+    const groupInput = document.getElementById('supply-input-group');
+    const stockInput = document.getElementById('supply-input-stock');
+    const minInput = document.getElementById('supply-input-min');
+
+    let name = nameInput ? nameInput.value.trim() : '';
+    let group = groupInput ? groupInput.value.trim() : '';
+    let stock = stockInput ? stockInput.value : '1';
+    let min = minInput ? minInput.value : '1';
+
+    if (!name || !group) {
+      if (typeof showToast === 'function') showToast("Vui lòng điền đầy đủ Tên món và Nhóm!", true);
+      else alert('Vui lòng điền đầy đủ Tên món và Nhóm!');
+      return;
+    }
+
+    if (typeof google !== 'undefined' && google.script && google.script.run) {
+      google.script.run.withSuccessHandler(function(res) {
+        if (res && res.success) {
+          closeSupplyAddModal();
+          if (typeof showToast === 'function') showToast("✅ Đã thêm món vào kho!");
+          loadSupplies();
+        } else {
+          if (typeof showToast === 'function') showToast('❌ Lỗi: ' + (res ? res.message : 'Không xác định'), true);
+          else alert('Lỗi: ' + (res ? res.message : 'Không xác định'));
+        }
+      }).withFailureHandler(function(err) {
+        alert('Lỗi thêm món: ' + (err ? err.message : ''));
+      }).addSupplyItem(name, group, stock, min, window.CURRENT_USER_SS_ID || null);
+    }
+  }
+
+  // --- LOGIC SỬA & XÓA CHI TIẾT SẢN PHẨM ---
+  function openSupplyDetailModal(rowIndex) {
+    let item = allSupplies.find(x => x.rowIndex === rowIndex);
+    if (!item) return;
+
+    const rowInput = document.getElementById('edit-supply-row-index');
+    const nameInput = document.getElementById('edit-supply-name');
+    const groupInput = document.getElementById('edit-supply-group');
+    const stockInput = document.getElementById('edit-supply-stock');
+    const minInput = document.getElementById('edit-supply-min');
+
+    if (rowInput) rowInput.value = item.rowIndex;
+    if (nameInput) nameInput.value = item.name;
+    if (groupInput) groupInput.value = item.group;
+    if (stockInput) stockInput.value = item.current;
+    if (minInput) minInput.value = item.min;
+
+    if (typeof openModal === 'function') openModal('modal-supply-detail');
+    else {
+      const m = document.getElementById('modal-supply-detail');
+      if (m) m.classList.add('active');
+    }
+  }
+
+  function closeSupplyDetailModal() {
+    if (typeof closeModal === 'function') closeModal('modal-supply-detail');
+    else {
+      const m = document.getElementById('modal-supply-detail');
+      if (m) m.classList.remove('active');
+    }
+  }
+
+  function saveSupplyItemDetails() {
+    let rowIndex = parseInt(document.getElementById('edit-supply-row-index').value, 10);
+    let name = document.getElementById('edit-supply-name').value.trim();
+    let group = document.getElementById('edit-supply-group').value.trim();
+    let stock = document.getElementById('edit-supply-stock').value;
+    let min = document.getElementById('edit-supply-min').value;
+
+    if (!name || !group) {
+      if (typeof showToast === 'function') showToast("Vui lòng điền đầy đủ Tên món và Nhóm!", true);
+      else alert('Vui lòng điền đầy đủ Tên món và Nhóm!');
+      return;
+    }
+
+    if (typeof google !== 'undefined' && google.script && google.script.run) {
+      google.script.run.withSuccessHandler(function(res) {
+        if (res && res.success) {
+          closeSupplyDetailModal();
+          if (typeof showToast === 'function') showToast("✅ Đã lưu cập nhật sản phẩm!");
+          loadSupplies(); // Tải lại danh sách mới nhất
+        } else {
+          alert('Lỗi: ' + (res ? res.message : 'Không xác định'));
+        }
+      }).withFailureHandler(function(err) {
+        alert('Lỗi: ' + (err ? err.message : ''));
+      }).updateSupplyItemDetails(rowIndex, name, group, stock, min, window.CURRENT_USER_SS_ID || null);
+    }
+  }
+
+  function deleteCurrentSupplyItem() {
+    let rowIndex = parseInt(document.getElementById('edit-supply-row-index').value, 10);
+    let item = allSupplies.find(x => x.rowIndex === rowIndex);
+    let itemName = item ? item.name : 'món này';
+
+    const doDelete = function() {
+      if (typeof google !== 'undefined' && google.script && google.script.run) {
+        google.script.run.withSuccessHandler(function(res) {
+          if (res && res.success) {
+            closeSupplyDetailModal();
+            if (typeof showToast === 'function') showToast(`🗑️ Đã xóa "${itemName}" khỏi kho!`);
+            loadSupplies(); // Tải lại danh sách
+          } else {
+            alert('Lỗi: ' + (res ? res.message : 'Không xác định'));
+          }
+        }).withFailureHandler(function(err) {
+          alert('Lỗi xóa: ' + (err ? err.message : ''));
+        }).deleteSupplyItem(rowIndex, window.CURRENT_USER_SS_ID || null);
+      }
+    };
+
+    if (typeof showConfirmModal === 'function') {
+      showConfirmModal("🗑️ Xóa Sản Phẩm Khỏi Kho", `Bạn có chắc chắn muốn xóa "${itemName}" khỏi kho không?`, doDelete, "Xác Nhận Xóa");
+    } else {
+      if (confirm(`Bạn có chắc chắn muốn xóa "${itemName}" khỏi kho không?`)) {
+        doDelete();
+      }
+    }
+  }
+
+  // --- LOGIC CHECKLIST TẠM ĐI CHỢ (LOCALSTORAGE) ---
+  function getQuickCheckData() {
+    try {
+      let data = localStorage.getItem(getTab8TenantKey('APP_QUICK_CHECKLIST'));
+      if (!data && !window.CURRENT_USER_SS_ID) {
+        data = localStorage.getItem('APP_QUICK_CHECKLIST');
+      }
+      return data ? JSON.parse(data) : [];
+    } catch(e) { return []; }
+  }
+
+  function saveQuickCheckData(list, skipServerSync = false) {
+    try {
+      localStorage.setItem(getTab8TenantKey('APP_QUICK_CHECKLIST'), JSON.stringify(list));
+    } catch(e) {}
+    if (!skipServerSync && typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.syncQuickChecklist === 'function') {
+      google.script.run.withSuccessHandler(function(){}).syncQuickChecklist(list);
+    }
+  }
+
+  function loadQuickChecklistFromServer(force = false) {
+    if (typeof google === 'undefined' || !google.script || !google.script.run || typeof google.script.run.getQuickChecklist !== 'function') return;
+    google.script.run.withSuccessHandler(function(res) {
+      if (res && res.success && Array.isArray(res.items)) {
+        const local = getQuickCheckData();
+        if (res.items.length === 0 && local.length > 0 && !force) {
+          // Lần đầu nâng cấp: đẩy checklist cũ từ máy lên DB
+          saveQuickCheckData(local, false);
+        } else {
+          saveQuickCheckData(res.items, true);
+          renderQuickCheckList();
+        }
+      }
+    }).getQuickChecklist();
+  }
+  window.loadQuickChecklistFromServer = loadQuickChecklistFromServer;
+
+  // --- THÊM TẤT CẢ HOẶC TỪNG MÓN CẦN MUA VÀO CHECKLIST NHANH ---
+  function addSingleSupplyToChecklist(itemName) {
+    const name = String(itemName || '').trim();
+    if (!name) return;
+
+    let list = getQuickCheckData();
+    // Kiểm tra xem món này đã có trong checklist chưa (nếu đã có mà chưa check thì không thêm trùng)
+    const existing = list.find(x => x.text.toLowerCase() === name.toLowerCase() && !x.checked);
+    if (existing) {
+      if (typeof showToast === 'function') {
+        showToast(`ℹ️ "${name}" đã có trong Checklist rồi!`);
+      }
+      return;
+    }
+
+    list.unshift({
+      id: 'qc_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+      text: name,
+      checked: false
+    });
+
+    saveQuickCheckData(list);
+    renderQuickCheckList();
+    if (typeof showToast === 'function') {
+      showToast(`✅ Đã thêm "${name}" vào Checklist!`);
+    }
+  }
+
+  function addNeedBuySuppliesToChecklist() {
+    const searchInput = document.getElementById('supplySearch');
+    const keyword = searchInput ? (searchInput.value || "").toLowerCase().trim() : "";
+    const groupFilter = document.getElementById('supplyGroupFilter') ? document.getElementById('supplyGroupFilter').value : 'ALL';
+
+    // Lọc các món cần mua đang hiển thị (hoặc tất cả các món cần mua nếu đang lọc cần mua)
+    const needBuyItems = (allSupplies || []).filter(item => {
+      let isNeedBuy = Number(item.current) <= Number(item.min);
+      if (!isNeedBuy) return false;
+      if (groupFilter !== 'ALL' && item.group !== groupFilter) return false;
+      if (keyword) {
+        let matchName = (item.name || "").toLowerCase().includes(keyword);
+        let matchGroupKeyword = (item.group || "").toLowerCase().includes(keyword);
+        if (!matchName && !matchGroupKeyword) return false;
+      }
+      return true;
+    });
+
+    if (needBuyItems.length === 0) {
+      if (typeof showToast === 'function') showToast("⚠️ Không có món nào cần mua để thêm vào Checklist!", true);
+      return;
+    }
+
+    let list = getQuickCheckData();
+    let addedCount = 0;
+    const now = Date.now();
+
+    needBuyItems.forEach((item, idx) => {
+      const name = String(item.name || '').trim();
+      if (!name) return;
+      // Kiểm tra món đã có trong checklist và chưa mua chưa
+      const exists = list.some(x => x.text.toLowerCase() === name.toLowerCase() && !x.checked);
+      if (!exists) {
+        list.unshift({
+          id: 'qc_' + now + '_' + idx,
+          text: name,
+          checked: false
+        });
+        addedCount++;
+      }
+    });
+
+    if (addedCount > 0) {
+      saveQuickCheckData(list);
+      renderQuickCheckList();
+      if (typeof showToast === 'function') {
+        showToast(`✅ Đã thêm nhanh ${addedCount} món cần mua vào Checklist!`);
+      }
+    } else {
+      if (typeof showToast === 'function') {
+        showToast(`ℹ️ Tất cả các món cần mua đã có sẵn trong Checklist!`);
+      }
+    }
+  }
+
+  // --- LOGIC THÊM HÀNG LOẠT & TỰ TÁCH DÒNG CHO CHECKLIST ---
+  function addQuickCheckItem() {
+    const input = document.getElementById('quickCheckInput');
+    const rawText = input ? input.value.trim() : '';
+    if (!rawText) return;
+
+    // Tự động tách đoạn văn thành các dòng dựa trên xuống dòng (\n) hoặc dấu phẩy (, / dấu chấm phẩy ;)
+    let lines = rawText.split(/\r?\n|,|;/).map(item => item.trim()).filter(item => item.length > 0);
+    if (lines.length === 0) return;
+
+    let list = getQuickCheckData();
+
+    // Thêm lần lượt các dòng đã tách vào danh sách (đưa lên đầu)
+    lines.forEach((line, index) => {
+      list.unshift({
+        id: 'qc_' + Date.now() + '_' + index,
+        text: line,
+        checked: false
+      });
+    });
+
+    saveQuickCheckData(list);
+    input.value = ''; // Xóa sạch ô nhập sau khi thêm
+    renderQuickCheckList();
+    if (typeof showToast === 'function') {
+      showToast(`✅ Đã thêm ${lines.length} món vào checklist!`);
+    }
+  }
+
+  function toggleQuickCheckItem(id) {
+    let list = getQuickCheckData();
+    let item = list.find(x => x.id === id);
+    if (item) {
+      const wasChecked = Boolean(item.checked);
+      item.checked = !wasChecked;
+      saveQuickCheckData(list);
+      renderQuickCheckList();
+      // Nếu món đẩy từ Món Ăn có gắn trong Kho (supplies) và vừa tick đã mua -> tự cộng +1 tồn kho
+      if (!wasChecked && item.supplyRowIndex !== undefined && item.supplyRowIndex !== null) {
+        const matchedSup = (allSupplies || []).find(s => Number(s.rowIndex) === Number(item.supplyRowIndex));
+        if (matchedSup && typeof updateSupplyQty === 'function') {
+          updateSupplyQty(matchedSup.rowIndex, 1);
+          if (typeof showToast === 'function') {
+            showToast(`✅ Đã mua "${matchedSup.name}" → tự cộng +1 vào Kho!`);
+          }
+        }
+      }
+    }
+  }
+
+  function deleteQuickCheckItem(id) {
+    let list = getQuickCheckData();
+    list = list.filter(x => x.id !== id);
+    saveQuickCheckData(list);
+    renderQuickCheckList();
+  }
+
+  let selectedQuickCheckIds = new Set();
+
+  function toggleSelectAllQuickCheck(masterChk) {
+    let list = getQuickCheckData();
+    if (masterChk.checked) {
+      list.forEach(x => selectedQuickCheckIds.add(x.id));
+    } else {
+      selectedQuickCheckIds.clear();
+    }
+    updateSelectedQuickCheckUI();
+    renderQuickCheckList();
+  }
+
+  function toggleQuickCheckSelection(id, e) {
+    if (e) e.stopPropagation();
+    if (selectedQuickCheckIds.has(id)) {
+      selectedQuickCheckIds.delete(id);
+    } else {
+      selectedQuickCheckIds.add(id);
+    }
+    updateSelectedQuickCheckUI();
+    renderQuickCheckList();
+  }
+
+  function updateSelectedQuickCheckUI() {
+    const list = getQuickCheckData();
+    const btnDel = document.getElementById('btnDeleteSelectedQuickCheck');
+    const countSpan = document.getElementById('selectedQuickCheckCount');
+    const masterChk = document.getElementById('chkSelectAllQuickCheck');
+
+    const count = selectedQuickCheckIds.size;
+    if (countSpan) countSpan.innerText = count;
+    if (btnDel) {
+      if (count > 0) btnDel.classList.remove('hidden');
+      else btnDel.classList.add('hidden');
+    }
+    if (masterChk) {
+      masterChk.checked = (list.length > 0 && count === list.length);
+    }
+  }
+
+  function deleteSelectedQuickCheckItems() {
+    if (selectedQuickCheckIds.size === 0) return;
+    const count = selectedQuickCheckIds.size;
+
+    const doDelete = function() {
+      let list = getQuickCheckData();
+      list = list.filter(x => !selectedQuickCheckIds.has(x.id));
+      selectedQuickCheckIds.clear();
+      saveQuickCheckData(list);
+      updateSelectedQuickCheckUI();
+      renderQuickCheckList();
+      if (typeof showToast === 'function') showToast(`🗑️ Đã xóa ${count} mục khỏi Checklist!`);
+    };
+
+    if (typeof showConfirmModal === 'function') {
+      showConfirmModal("🗑️ Xóa Hàng Loạt Checklist", `Bạn có chắc chắn muốn xóa ${count} mục đã chọn khỏi Checklist không?`, doDelete, "Xóa Ngay");
+    } else {
+      if (confirm(`Bạn có chắc chắn muốn xóa ${count} mục đã chọn khỏi Checklist không?`)) {
+        doDelete();
+      }
+    }
+  }
+
+  function clearAllQuickCheckItems() {
+    let list = getQuickCheckData();
+    if (list.length === 0) return;
+
+    const doClear = function() {
+      selectedQuickCheckIds.clear();
+      saveQuickCheckData([]);
+      updateSelectedQuickCheckUI();
+      renderQuickCheckList();
+      if (typeof showToast === 'function') showToast("🧹 Đã xóa toàn bộ Checklist!");
+    };
+
+    if (typeof showConfirmModal === 'function') {
+      showConfirmModal("🧹 Xóa Toàn Bộ Checklist", "Bạn có chắc chắn muốn xóa toàn bộ danh sách Checklist không?", doClear, "Xóa Hết");
+    } else {
+      if (confirm("Bạn có chắc chắn muốn xóa toàn bộ danh sách Checklist không?")) {
+        doClear();
+      }
+    }
+  }
+
+  function clearCheckedItems() {
+    let list = getQuickCheckData();
+    let checkedCount = list.filter(x => x.checked).length;
+    if (checkedCount === 0) {
+      if (typeof showToast === 'function') showToast("Không có mục nào đã mua để xóa!");
+      return;
+    }
+
+    const doClearChecked = function() {
+      list = list.filter(x => {
+        if (x.checked) {
+          selectedQuickCheckIds.delete(x.id);
+          return false;
+        }
+        return true;
+      });
+      saveQuickCheckData(list);
+      updateSelectedQuickCheckUI();
+      renderQuickCheckList();
+      if (typeof showToast === 'function') showToast(`🧹 Đã xóa ${checkedCount} mục đã mua!`);
+    };
+
+    if (typeof showConfirmModal === 'function') {
+      showConfirmModal("🧹 Xóa Mục Đã Mua", `Bạn có chắc chắn muốn xóa ${checkedCount} mục đã tích mua không?`, doClearChecked, "Xóa Ngay");
+    } else {
+      if (confirm(`Bạn có chắc chắn muốn xóa ${checkedCount} mục đã tích mua không?`)) {
+        doClearChecked();
+      }
+    }
+  }
+
+  function renderQuickCheckList() {
+    const container = document.getElementById('quickCheckListContainer');
+    const counter = document.getElementById('quickCheckCounter');
+    if (!container) return;
+    container.innerHTML = '';
+
+    let list = getQuickCheckData();
+    let checkedCount = list.filter(x => x.checked).length;
+    if (counter) counter.innerText = `Đã mua: ${checkedCount} / ${list.length}`;
+
+    if (list.length === 0) {
+      container.innerHTML = '<p class="text-center text-xs text-slate-400 py-8">Chưa có ghi chú đi chợ nào.<br>Hãy gõ thêm món bạn muốn mua ở ô trên nhé!</p>';
+      return;
+    }
+
+    list.forEach(item => {
+      let card = document.createElement('div');
+      card.className = `bg-white border rounded-lg px-2.5 py-1.5 flex justify-between items-center shadow-2xs hover:bg-slate-50/70 transition gap-2 ${item.checked ? 'bg-slate-50/80 opacity-60 border-slate-200' : 'border-slate-200'}`;
+      card.innerHTML = `
+        <div class="flex items-center gap-2.5 flex-1 min-w-0 mr-1 cursor-pointer select-none" onclick="toggleQuickCheckItem('${item.id}')">
+          <!-- Checkbox duy nhất: Đánh dấu đã mua -->
+          <input type="checkbox" ${item.checked ? 'checked' : ''} onchange="toggleQuickCheckItem('${item.id}'); event.stopPropagation();" onclick="event.stopPropagation();" class="accent-teal-600 w-4 h-4 cursor-pointer shrink-0 rounded">
+          
+          <!-- Tên món -->
+          <span class="text-xs font-semibold truncate ${item.checked ? 'line-through text-slate-400' : 'text-slate-800'}">${item.text}</span>
+        </div>
+
+        <!-- Nút xóa nhanh từng dòng -->
+        <button onclick="deleteQuickCheckItem('${item.id}')" class="w-5 h-5 rounded-full text-slate-300 hover:text-rose-600 hover:bg-rose-50 text-xs font-bold flex items-center justify-center transition cursor-pointer shrink-0" title="Xóa món">✕</button>
+      `;
+      container.appendChild(card);
+    });
+  }
+
+  // ==================== LOGIC MÓN ĂN & TỰ LỌC NGUYÊN LIỆU CẦN MUA ====================
+  let allMealRecipes = [];
+  let mealRecipesLoadedOnce = false;
+  let selectedMealIds = new Set();
+  let mealTargetServings = {};
+  let forceBuyMealIngKeys = new Set();
+
+  function t8_parseYieldInfo(yieldText) {
+    const s = String(yieldText || '').trim();
+    const m = s.match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
+    if (m) {
+      const base = parseFloat(m[1].replace(',', '.'));
+      if (!isNaN(base) && base > 0) {
+        return { hasNum: true, base, unit: (m[2] || 'phần').trim() || 'phần' };
+      }
+    }
+    return { hasNum: false, base: 1, unit: 'mẻ' };
+  }
+
+  function t8_getMealTargetInfo(meal) {
+    const sid = String(meal.id);
+    const yInfo = t8_parseYieldInfo(meal.yieldText || meal.yield_text || '');
+    const rawTarget = mealTargetServings[sid];
+    const target = (rawTarget !== undefined && rawTarget !== null && Number(rawTarget) > 0) ? Number(rawTarget) : yInfo.base;
+    const factor = yInfo.base > 0 ? (target / yInfo.base) : 1;
+    return { ...yInfo, target, factor };
+  }
+
+  function t8_scaleQtyText(qtyStr, factor) {
+    const s = String(qtyStr || '').trim();
+    const f = Number(factor) || 1;
+    if (!s || Math.abs(f - 1) < 0.0001) return s;
+    const m = s.match(/^(\d+(?:[.,]\d+)?)(.*)$/);
+    if (!m) {
+      const fDisp = Math.round(f * 100) / 100;
+      return `${s} ×${fDisp}`;
+    }
+    const num = parseFloat(m[1].replace(',', '.'));
+    if (isNaN(num)) return s;
+    const scaled = Math.round(num * f * 100) / 100;
+    return `${scaled}${m[2]}`;
+  }
+
+  function t8_mergeQtyList(qtys) {
+    if (!Array.isArray(qtys) || qtys.length === 0) return '';
+    const unitSums = new Map();
+    const others = [];
+    qtys.forEach(q => {
+      const s = String(q || '').trim();
+      if (!s) return;
+      const m = s.match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
+      if (m) {
+        const num = parseFloat(m[1].replace(',', '.'));
+        const unitRaw = String(m[2] || '').trim();
+        const unitKey = unitRaw.toLowerCase();
+        if (!isNaN(num)) {
+          if (!unitSums.has(unitKey)) unitSums.set(unitKey, { sum: 0, label: unitRaw });
+          unitSums.get(unitKey).sum += num;
+          return;
+        }
+      }
+      others.push(s);
+    });
+    const parts = [];
+    unitSums.forEach(v => {
+      const rounded = Math.round(v.sum * 100) / 100;
+      parts.push(v.label ? `${rounded}${/^[a-zA-Z]/.test(v.label) ? '' : ' '}${v.label}` : String(rounded));
+    });
+    return [...parts, ...others].join(' + ');
+  }
+
+  function setMealTargetServings(id, rawVal, rerenderCards = false) {
+    const sid = String(id);
+    const num = parseFloat(String(rawVal || '').replace(',', '.'));
+    if (!isNaN(num) && num > 0) {
+      mealTargetServings[sid] = Math.round(num * 100) / 100;
+    } else if (rawVal === '') {
+      delete mealTargetServings[sid];
+    }
+    if (rerenderCards) {
+      renderMealRecipes();
+    } else {
+      renderMealShoppingSummary();
+      // Cập nhật live các chip nguyên liệu ngay trên thẻ đang nhập mà không làm mất focus ô input
+      const meal = (allMealRecipes || []).find(x => String(x.id) === sid);
+      const chipsWrap = document.getElementById('meal-ing-chips-' + sid);
+      if (meal && chipsWrap) {
+        const { factor } = t8_getMealTargetInfo(meal);
+        chipsWrap.innerHTML = t8_renderMealIngredientChipsHtml(meal, factor);
+      }
+    }
+  }
+  window.setMealTargetServings = setMealTargetServings;
+
+  function stepMealTargetServings(id, delta) {
+    const sid = String(id);
+    const meal = (allMealRecipes || []).find(x => String(x.id) === sid);
+    if (!meal) return;
+    const { target } = t8_getMealTargetInfo(meal);
+    const next = Math.max(1, Math.round((target + delta) * 100) / 100);
+    mealTargetServings[sid] = next;
+    renderMealRecipes();
+  }
+  window.stepMealTargetServings = stepMealTargetServings;
+
+  function t8_normMealText(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function t8_escapeMealHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function t8_findSupplyByIngredientName(ingName) {
+    const key = t8_normMealText(ingName);
+    if (!key) return null;
+    return (allSupplies || []).find(s => t8_normMealText(s.name) === key) || null;
+  }
+
+  function loadMealRecipes(forceRefresh = false) {
+    const cacheKey = getTab8TenantKey('tab8_meal_recipes_local');
+    if (!forceRefresh && allMealRecipes.length > 0) {
+      renderMealRecipes();
+      if (mealRecipesLoadedOnce) return;
+    } else if (!forceRefresh) {
+      try {
+        const cached = localStorage.getItem(cacheKey);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed)) {
+            allMealRecipes = parsed;
+            renderMealRecipes();
+          }
+        }
+      } catch(e) {}
+    }
+
+    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getMealRecipes === 'function') {
+      google.script.run.withSuccessHandler(function(res) {
+        if (res && res.success && Array.isArray(res.items)) {
+          allMealRecipes = res.items;
+          mealRecipesLoadedOnce = true;
+          try { localStorage.setItem(cacheKey, JSON.stringify(res.items)); } catch(e) {}
+          renderMealRecipes();
+        }
+      }).getMealRecipes();
+    } else {
+      renderMealRecipes();
+    }
+  }
+  window.loadMealRecipes = loadMealRecipes;
+
+  function toggleMealRecipeSelected(id) {
+    const sid = String(id);
+    if (selectedMealIds.has(sid)) selectedMealIds.delete(sid);
+    else selectedMealIds.add(sid);
+    renderMealRecipes();
+  }
+  window.toggleMealRecipeSelected = toggleMealRecipeSelected;
+
+  function clearSelectedMealRecipes() {
+    selectedMealIds.clear();
+    mealTargetServings = {};
+    forceBuyMealIngKeys.clear();
+    renderMealRecipes();
+  }
+  window.clearSelectedMealRecipes = clearSelectedMealRecipes;
+
+  function toggleForceBuyMealIng(normKey) {
+    if (forceBuyMealIngKeys.has(normKey)) forceBuyMealIngKeys.delete(normKey);
+    else forceBuyMealIngKeys.add(normKey);
+    renderMealShoppingSummary();
+  }
+  window.toggleForceBuyMealIng = toggleForceBuyMealIng;
+
+  function computeMealShoppingSplit() {
+    const map = new Map();
+    (allMealRecipes || []).forEach(m => {
+      const sid = String(m.id);
+      if (!selectedMealIds.has(sid)) return;
+      const { target, base, unit, factor } = t8_getMealTargetInfo(m);
+      const dishLabel = (Math.abs(target - base) > 0.001) ? `${m.name} (${target} ${unit})` : m.name;
+      (Array.isArray(m.ingredients) ? m.ingredients : []).forEach(ing => {
+        const name = String((typeof ing === 'string' ? ing : ing?.name) || '').trim();
+        const rawQty = String((typeof ing === 'object' && ing ? ing.qty : '') || '').trim();
+        const qty = rawQty ? t8_scaleQtyText(rawQty, factor) : '';
+        if (!name) return;
+        const k = t8_normMealText(name);
+        if (!map.has(k)) {
+          map.set(k, { key: k, name, qtys: [], dishes: [] });
+        }
+        const entry = map.get(k);
+        if (qty) entry.qtys.push(qty);
+        if (!entry.dishes.includes(dishLabel)) entry.dishes.push(dishLabel);
+      });
+    });
+
+    const needBuy = [];
+    const alreadyHave = [];
+    map.forEach(item => {
+      const mergedQty = t8_mergeQtyList(item.qtys);
+      const sup = t8_findSupplyByIngredientName(item.name);
+      const curQty = sup ? Number(sup.current || 0) : 0;
+      const minQty = sup ? Number(sup.min || 0) : 0;
+      const hasStock = Boolean(sup && curQty > 0);
+      const isLow = Boolean(sup && curQty > 0 && curQty <= minQty);
+      if (!hasStock || forceBuyMealIngKeys.has(item.key)) {
+        needBuy.push({
+          ...item,
+          mergedQty,
+          supply: sup,
+          reason: sup ? (curQty <= 0 ? 'Hết kho (0)' : 'Mua thêm') : 'Đồ tươi',
+          isOverride: hasStock && forceBuyMealIngKeys.has(item.key)
+        });
+      } else {
+        alreadyHave.push({ ...item, mergedQty, supply: sup, curQty, isLow });
+      }
+    });
+    return { needBuy, alreadyHave };
+  }
+
+  function scrollToMealShoppingSummary() {
+    const card = document.getElementById('mealShoppingSummaryCard');
+    if (card && !card.classList.contains('hidden')) {
+      card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+  window.scrollToMealShoppingSummary = scrollToMealShoppingSummary;
+
+  function renderMealShoppingSummary() {
+    const card = document.getElementById('mealShoppingSummaryCard');
+    const selCountEl = document.getElementById('mealSelectedCount');
+    const jumpBtn = document.getElementById('btnJumpMealShopping');
+    if (selCountEl) selCountEl.innerText = `${selectedMealIds.size} món`;
+    if (!card) return;
+
+    if (selectedMealIds.size === 0) {
+      card.classList.add('hidden');
+      if (jumpBtn) jumpBtn.classList.add('hidden');
+      return;
+    }
+    card.classList.remove('hidden');
+
+    const { needBuy, alreadyHave } = computeMealShoppingSplit();
+    if (jumpBtn) {
+      jumpBtn.classList.remove('hidden');
+      jumpBtn.innerText = `🛍️ Cần mua (${needBuy.length})`;
+    }
+    const badge = document.getElementById('mealNeedBuyBadge');
+    const buyEl = document.getElementById('mealNeedBuyList');
+    const haveSummary = document.getElementById('mealAlreadyHaveSummary');
+    const haveEl = document.getElementById('mealAlreadyHaveList');
+
+    if (badge) badge.innerText = `${needBuy.length} món`;
+    if (haveSummary) haveSummary.innerText = `✅ Đã có trong Kho (${alreadyHave.length} món) — tự ẩn`;
+
+    if (buyEl) {
+      if (needBuy.length === 0) {
+        buyEl.innerHTML = '<div class="p-2.5 text-center text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl font-medium">🎉 Kho ở nhà đã đủ toàn bộ nguyên liệu cho các món đã chọn!</div>';
+      } else {
+        buyEl.innerHTML = needBuy.map(it => {
+          const safeName = t8_escapeMealHtml(it.name);
+          const safeDishes = t8_escapeMealHtml(it.dishes.join(', '));
+          const qtyStr = it.mergedQty ? `<span class="text-indigo-700 font-bold">(${t8_escapeMealHtml(it.mergedQty)})</span>` : '';
+          const tagCls = it.supply ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-sky-50 text-sky-700 border-sky-200';
+          return `
+            <div class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-rose-200/80 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-xs font-bold text-slate-800 flex items-center gap-1 flex-wrap">
+                  <span>🛒 ${safeName}</span>
+                  ${qtyStr}
+                  <span class="text-[9.5px] px-1.5 py-0.2 rounded border font-bold ${tagCls}">${it.reason}</span>
+                </div>
+                <div class="text-[10px] text-slate-500 truncate">Cho: ${safeDishes}</div>
+              </div>
+              ${it.isOverride ? `<button type="button" onclick="toggleForceBuyMealIng('${it.key}')" class="text-[10px] font-bold text-slate-400 hover:text-rose-600 cursor-pointer shrink-0">Bỏ</button>` : ''}
+            </div>`;
+        }).join('');
+      }
+    }
+
+    if (haveEl) {
+      if (alreadyHave.length === 0) {
+        haveEl.innerHTML = '<div class="text-[10.5px] text-slate-400 italic py-0.5">Chưa có nguyên liệu nào khớp trong Kho.</div>';
+      } else {
+        haveEl.innerHTML = alreadyHave.map(it => {
+          const safeName = t8_escapeMealHtml(it.name);
+          return `
+            <div class="flex items-center justify-between gap-2 text-[11px] py-1 border-t border-slate-200/70 first:border-t-0">
+              <span class="text-slate-600 truncate">✅ ${safeName} <b class="${it.isLow ? 'text-amber-600' : 'text-emerald-700'}">(còn ${it.curQty}${it.isLow ? ' · sắp hết' : ''})</b></span>
+              <button type="button" onclick="toggleForceBuyMealIng('${it.key}')" class="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer shrink-0">+ Mua thêm</button>
+            </div>`;
+        }).join('');
+      }
+    }
+  }
+
+  function t8_renderMealIngredientChipsHtml(m, factor) {
+    const ings = Array.isArray(m.ingredients) ? m.ingredients : [];
+    return ings.map(i => {
+      const nm = String(typeof i === 'string' ? i : i?.name || '').trim();
+      const rawQt = String(typeof i === 'object' && i ? i.qty || '' : '').trim();
+      const qt = rawQt ? t8_scaleQtyText(rawQt, factor) : '';
+      const sup = t8_findSupplyByIngredientName(nm);
+      const curQty = sup ? Number(sup.current || 0) : 0;
+      const ok = Boolean(sup && curQty > 0);
+      const cls = ok
+        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 line-through opacity-80'
+        : 'bg-rose-50 text-rose-700 border-rose-200 font-semibold';
+      const suffix = ok ? ` (còn ${curQty})` : (sup ? ' (hết 0)' : (qt ? ' ' + qt : ''));
+      return `<span class="text-[10px] px-1.5 py-0.5 rounded-md border ${cls}">${t8_escapeMealHtml(nm + suffix)}</span>`;
+    }).join('');
+  }
+
+  function renderMealRecipes() {
+    const container = document.getElementById('mealRecipesList');
+    renderMealShoppingSummary();
+    if (!container) return;
+
+    const q = t8_normMealText(document.getElementById('mealSearch')?.value || '');
+    const cat = document.getElementById('mealCategoryFilter')?.value || 'ALL';
+
+    const filtered = (allMealRecipes || []).filter(m => {
+      if (cat !== 'ALL' && m.category !== cat) return false;
+      if (q) {
+        const matchName = t8_normMealText(m.name).includes(q);
+        const matchIng = (m.ingredients || []).some(i => t8_normMealText(typeof i === 'string' ? i : i?.name).includes(q));
+        return matchName || matchIng;
+      }
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      container.innerHTML = `
+        <div class="p-6 text-center bg-white rounded-2xl border border-slate-200 space-y-2">
+          <div class="text-2xl">🍳</div>
+          <div class="text-xs font-bold text-slate-700">${allMealRecipes.length === 0 ? 'Chưa có món ăn nào trong danh sách' : 'Không tìm thấy món ăn phù hợp'}</div>
+          <p class="text-[11px] text-slate-400">Bấm <b>➕ Thêm món</b> ở trên để tạo thực đơn — app sẽ tự so nguyên liệu với Kho ở nhà.</p>
+        </div>`;
+      return;
+    }
+
+    container.innerHTML = filtered.map(m => {
+      const sid = String(m.id);
+      const isSelected = selectedMealIds.has(sid);
+      const { target, base, unit, factor, hasNum } = t8_getMealTargetInfo(m);
+      const ings = Array.isArray(m.ingredients) ? m.ingredients : [];
+      const yieldStr = String(m.yieldText || m.yield_text || '').trim();
+      const noteStr = String(m.note || '').trim();
+      const missingCount = ings.filter(i => {
+        const sup = t8_findSupplyByIngredientName(typeof i === 'string' ? i : i?.name);
+        return !(sup && Number(sup.current || 0) > 0);
+      }).length;
+      const badge = missingCount === 0
+        ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">✅ Đủ đồ</span>`
+        : `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 shrink-0">Thiếu ${missingCount}</span>`;
+
+      const ingChips = isSelected ? t8_renderMealIngredientChipsHtml(m, factor) : '';
+
+      const servingsControlHtml = isSelected ? `
+        <div onclick="event.stopPropagation()" class="flex items-center justify-between gap-2 bg-white border border-indigo-200 rounded-xl px-2.5 py-1 ml-6">
+          <span class="text-[10.5px] font-bold text-slate-600">🔥 Nấu bao nhiêu ${t8_escapeMealHtml(unit)}? ${hasNum ? `<span class="font-normal text-slate-400">(gốc: ${base})</span>` : ''}</span>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" onclick="stepMealTargetServings(${m.id}, -1)" class="w-6 h-6 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-700 font-bold text-xs flex items-center justify-center cursor-pointer">−</button>
+            <input type="number" min="1" step="any" value="${target}" oninput="setMealTargetServings(${m.id}, this.value, false)" onblur="setMealTargetServings(${m.id}, this.value, true)" class="w-14 text-center bg-indigo-50/70 border border-indigo-300 rounded-lg py-0.5 text-xs font-extrabold text-indigo-700 outline-none focus:bg-white focus:border-indigo-500">
+            <button type="button" onclick="stepMealTargetServings(${m.id}, 1)" class="w-6 h-6 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-700 font-bold text-xs flex items-center justify-center cursor-pointer">+</button>
+            <span class="text-[10.5px] font-bold text-indigo-700 whitespace-nowrap">${t8_escapeMealHtml(unit)}</span>
+          </div>
+        </div>` : '';
+
+      return `
+        <div onclick="toggleMealRecipeSelected(${m.id})" class="p-2.5 rounded-2xl border-2 cursor-pointer transition space-y-1.5 shadow-2xs ${isSelected ? 'border-indigo-500 bg-indigo-50/40' : 'border-slate-200 bg-white hover:border-indigo-300'}">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+              <input type="checkbox" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation(); toggleMealRecipeSelected(${m.id})" class="w-4 h-4 accent-indigo-600 cursor-pointer shrink-0 rounded">
+              <div class="min-w-0">
+                <div class="text-xs font-bold text-slate-800 truncate flex items-center gap-1.5 flex-wrap">
+                  <span class="truncate">${t8_escapeMealHtml(m.name)}</span>
+                  ${yieldStr ? `<span class="text-[10px] font-bold px-1.5 py-0.2 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">🍽️ ${t8_escapeMealHtml(yieldStr)}</span>` : ''}
+                </div>
+                <div class="text-[10px] text-slate-400 font-medium">${t8_escapeMealHtml(m.category)} · ${ings.length} nguyên liệu</div>
+              </div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              ${badge}
+              <button type="button" onclick="event.stopPropagation(); openMealRecipeModal(${m.id})" title="Sửa món" class="w-6 h-6 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-600 hover:text-indigo-700 text-[11px] flex items-center justify-center cursor-pointer transition">✏️</button>
+              <button type="button" onclick="event.stopPropagation(); deleteMealRecipe(${m.id})" title="Xóa món" class="w-6 h-6 rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-500 hover:text-rose-600 text-[11px] flex items-center justify-center cursor-pointer transition">🗑️</button>
+            </div>
+          </div>
+          ${servingsControlHtml}
+          ${isSelected && noteStr ? `<div class="text-[10.5px] text-slate-500 pl-6 truncate" title="${t8_escapeMealHtml(noteStr)}">📝 ${t8_escapeMealHtml(noteStr)}</div>` : ''}
+          ${isSelected ? `<div id="meal-ing-chips-${sid}" class="flex flex-wrap gap-1 pl-6">${ingChips}</div>` : ''}
+        </div>`;
+    }).join('');
+  }
+  window.renderMealRecipes = renderMealRecipes;
+
+  function renderMealSupplyQuickChips() {
+    const wrap = document.getElementById('meal-supply-quick-chips');
+    if (!wrap) return;
+    const q = t8_normMealText(document.getElementById('meal-supply-chip-search')?.value || '');
+    const foodCatPriority = ['gia vi', 'do kho', 'do an dong lanh', 'do dong lanh', 'tu lanh', 'thuc pham'];
+    const sorted = [...(allSupplies || [])]
+      .filter(s => !q || t8_normMealText(s.name).includes(q) || t8_normMealText(s.group).includes(q))
+      .sort((a, b) => {
+        const pa = foodCatPriority.some(k => t8_normMealText(a.group).includes(k)) ? 0 : 1;
+        const pb = foodCatPriority.some(k => t8_normMealText(b.group).includes(k)) ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      })
+      .slice(0, 24);
+
+    if (sorted.length === 0) {
+      wrap.innerHTML = '<span class="text-[10px] text-slate-400 italic">Không có món nào trong Kho khớp tìm kiếm.</span>';
+      return;
+    }
+    wrap.innerHTML = sorted.map(s => {
+      const safeName = t8_escapeMealHtml(s.name);
+      const jsName = String(s.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      return `<button type="button" onclick="appendMealSupplyChip('${jsName}')" class="px-2 py-0.5 rounded-lg bg-white hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-300 text-[10.5px] font-semibold cursor-pointer transition">+ ${safeName}</button>`;
+    }).join('');
+  }
+  window.renderMealSupplyQuickChips = renderMealSupplyQuickChips;
+
+  function t8_splitQtyAndUnit(qtyStr) {
+    const s = String(qtyStr || '').trim();
+    if (!s) return { num: '', unit: '' };
+    const m = s.match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
+    if (m) {
+      return { num: m[1].replace(',', '.'), unit: String(m[2] || '').trim() };
+    }
+    return { num: '', unit: s };
+  }
+
+  let _mealIngRowSeq = 0;
+
+  function t8_getMealSuggestCandidates() {
+    const map = new Map();
+    const foodCatPriority = ['gia vi', 'do kho', 'do an dong lanh', 'do dong lanh', 'tu lanh', 'thuc pham'];
+    (allSupplies || []).forEach(s => {
+      const nm = String(s.name || '').trim();
+      if (!nm) return;
+      const k = t8_normMealText(nm);
+      if (!map.has(k)) {
+        const isFood = foodCatPriority.some(p => t8_normMealText(s.group).includes(p));
+        map.set(k, { name: nm, inSupplies: true, qty: Number(s.current || 0), group: s.group || '', priority: isFood ? 0 : 2 });
+      }
+    });
+    (allMealRecipes || []).forEach(m => {
+      (Array.isArray(m.ingredients) ? m.ingredients : []).forEach(i => {
+        const nm = String(typeof i === 'string' ? i : i?.name || '').trim();
+        if (!nm) return;
+        const k = t8_normMealText(nm);
+        if (!map.has(k)) {
+          map.set(k, { name: nm, inSupplies: false, qty: 0, group: 'Nguyên liệu', priority: 1 });
+        }
+      });
+    });
+    return Array.from(map.values()).sort((a, b) => (a.priority - b.priority) || a.name.localeCompare(b.name));
+  }
+
+  function t8_renderMealIngSuggest(inp, showAll = false) {
+    if (!inp) return;
+    const box = document.getElementById('box-' + inp.id);
+    if (!box) return;
+    const q = t8_normMealText(inp.value || '');
+    const pool = t8_getMealSuggestCandidates();
+    const matches = (showAll && !q) ? pool.slice(0, 20) : pool.filter(c => t8_normMealText(c.name).includes(q)).slice(0, 15);
+    if (matches.length === 0) {
+      box.classList.add('hidden');
+      return;
+    }
+    box.innerHTML = matches.map(c => {
+      const safeName = t8_escapeMealHtml(c.name);
+      const jsName = c.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      const badge = c.inSupplies
+        ? (c.qty > 0
+            ? `<span class="text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">Còn ${c.qty}</span>`
+            : `<span class="text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-rose-50 text-rose-600 border border-rose-200 shrink-0">Hết (0)</span>`)
+        : `<span class="text-[9.5px] font-medium px-1.5 py-0.2 rounded bg-slate-100 text-slate-500 shrink-0">Đã dùng</span>`;
+      return `
+        <div onmousedown="event.preventDefault(); t8_pickMealIngSuggest('${inp.id}', '${jsName}')" class="px-2.5 py-1.5 hover:bg-indigo-50 active:bg-indigo-100 cursor-pointer text-xs flex items-center justify-between gap-2 border-b border-slate-100 last:border-0">
+          <span class="font-semibold text-slate-800 truncate">${safeName}</span>
+          ${badge}
+        </div>`;
+    }).join('');
+    box.classList.remove('hidden');
+  }
+  window.t8_renderMealIngSuggest = t8_renderMealIngSuggest;
+
+  function t8_hideMealIngSuggest(inpId) {
+    setTimeout(() => {
+      const box = document.getElementById('box-' + inpId);
+      if (box) box.classList.add('hidden');
+    }, 160);
+  }
+  window.t8_hideMealIngSuggest = t8_hideMealIngSuggest;
+
+  function t8_pickMealIngSuggest(inpId, val) {
+    const inp = document.getElementById(inpId);
+    if (inp) {
+      inp.value = val;
+      const box = document.getElementById('box-' + inpId);
+      if (box) box.classList.add('hidden');
+      const numInp = inp.closest('.meal-ing-row')?.querySelector('.meal-ing-num');
+      if (numInp) numInp.focus();
+    }
+  }
+  window.t8_pickMealIngSuggest = t8_pickMealIngSuggest;
+
+  const T8_MEAL_UNITS = [
+    { val: 'g', label: 'Gam', ex: '500g' },
+    { val: 'kg', label: 'Kilogram', ex: '1kg' },
+    { val: 'ml', label: 'Mililit', ex: '500ml' },
+    { val: 'l', label: 'Lít', ex: '3 l' },
+    { val: 'tsp', label: 'Muỗng cà phê', ex: '1 tsp' },
+    { val: 'tbsp', label: 'Muỗng canh', ex: '2 tbsp' },
+    { val: 'củ', label: 'Củ', ex: '2 củ' },
+    { val: 'cây', label: 'Cây', ex: '5 cây' },
+    { val: 'nhánh', label: 'Nhánh', ex: '2 nhánh' },
+    { val: 'trái', label: 'Trái / quả', ex: '2 trái' },
+    { val: 'bó', label: 'Bó', ex: '1 bó' },
+    { val: 'gói', label: 'Gói', ex: '1 gói' },
+    { val: 'bịch', label: 'Bịch', ex: '1 bịch' },
+    { val: 'hộp', label: 'Hộp', ex: '1 hộp' },
+    { val: 'miếng', label: 'Miếng', ex: '2 miếng' },
+    { val: 'cái', label: 'Cái', ex: '1 cái' },
+    { val: 'con', label: 'Con', ex: '1 con' }
+  ];
+
+  function t8_renderMealUnitSuggest(inp, showAll = false) {
+    if (!inp) return;
+    const box = document.getElementById('box-' + inp.id);
+    if (!box) return;
+    const q = t8_normMealText(inp.value || '');
+    const matches = (showAll && !q)
+      ? T8_MEAL_UNITS
+      : T8_MEAL_UNITS.filter(u => t8_normMealText(u.val).includes(q) || t8_normMealText(u.label).includes(q));
+    if (matches.length === 0) {
+      box.classList.add('hidden');
+      return;
+    }
+    box.innerHTML = matches.map(u => {
+      const jsVal = u.val.replace(/'/g, "\\'");
+      return `
+        <div onmousedown="event.preventDefault(); t8_pickMealUnitSuggest('${inp.id}', '${jsVal}')" class="px-2 py-1.5 hover:bg-indigo-50 active:bg-indigo-100 cursor-pointer text-[11px] flex items-center justify-between gap-2 border-b border-slate-100 last:border-0 whitespace-nowrap">
+          <span class="font-bold text-indigo-700">${t8_escapeMealHtml(u.val)}</span>
+          <span class="text-[10px] text-slate-500">${t8_escapeMealHtml(u.label)}</span>
+        </div>`;
+    }).join('');
+    box.classList.remove('hidden');
+  }
+  window.t8_renderMealUnitSuggest = t8_renderMealUnitSuggest;
+
+  function t8_pickMealUnitSuggest(inpId, val) {
+    const inp = document.getElementById(inpId);
+    if (inp) {
+      inp.value = val;
+      const box = document.getElementById('box-' + inpId);
+      if (box) box.classList.add('hidden');
+    }
+  }
+  window.t8_pickMealUnitSuggest = t8_pickMealUnitSuggest;
+
+  function addMealIngredientRow(nameVal = '', numVal = '', unitVal = '', focusName = false) {
+    const container = document.getElementById('meal-ingredients-rows');
+    if (!container) return;
+    const seq = ++_mealIngRowSeq;
+    const inpId = 'meal-ing-name-' + seq;
+    const unitId = 'meal-ing-unit-' + seq;
+    const row = document.createElement('div');
+    row.className = 'meal-ing-row flex items-center gap-1';
+    row.innerHTML = `
+      <div class="relative flex-1 min-w-0">
+        <input id="${inpId}" type="text" autocomplete="off" value="${t8_escapeMealHtml(nameVal)}" placeholder="Tên nguyên liệu..." oninput="t8_renderMealIngSuggest(this, false)" onfocus="t8_renderMealIngSuggest(this, true)" onclick="t8_renderMealIngSuggest(this, true)" onblur="t8_hideMealIngSuggest('${inpId}')" class="meal-ing-name w-full border border-slate-300 rounded-xl px-2 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 focus:bg-white outline-none focus:border-indigo-500">
+        <div id="box-${inpId}" class="suggest-box hidden absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-40 overflow-y-auto z-50"></div>
+      </div>
+      <input type="number" step="any" min="0" value="${t8_escapeMealHtml(numVal)}" placeholder="SL" class="meal-ing-num w-14 shrink-0 border border-slate-300 rounded-xl px-1.5 py-1.5 text-xs font-bold text-indigo-700 bg-white outline-none focus:border-indigo-500 text-center">
+      <div class="relative w-16 shrink-0">
+        <input id="${unitId}" type="text" autocomplete="off" value="${t8_escapeMealHtml(unitVal)}" placeholder="ĐVT" oninput="t8_renderMealUnitSuggest(this, false)" onfocus="t8_renderMealUnitSuggest(this, true)" onclick="t8_renderMealUnitSuggest(this, true)" onblur="t8_hideMealIngSuggest('${unitId}')" onkeydown="if(event.key==='Enter'){ event.preventDefault(); addMealIngredientRow('', '', '', true); }" class="meal-ing-unit w-full border border-slate-300 rounded-xl px-1.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-50 focus:bg-white outline-none focus:border-indigo-500 text-center">
+        <div id="box-${unitId}" class="suggest-box hidden absolute right-0 top-full mt-1 w-40 bg-white border border-slate-200 rounded-xl shadow-xl max-h-48 overflow-y-auto z-50"></div>
+      </div>
+      <button type="button" onclick="removeMealIngredientRow(this)" title="Xóa dòng" class="w-6 h-7 shrink-0 rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-400 hover:text-rose-600 font-bold text-xs flex items-center justify-center cursor-pointer transition">✕</button>
+    `;
+    container.appendChild(row);
+    if (focusName) {
+      const nameInp = row.querySelector('.meal-ing-name');
+      if (nameInp) nameInp.focus();
+    }
+    return row;
+  }
+  window.addMealIngredientRow = addMealIngredientRow;
+
+  function removeMealIngredientRow(btn) {
+    const container = document.getElementById('meal-ingredients-rows');
+    const row = btn ? btn.closest('.meal-ing-row') : null;
+    if (row) row.remove();
+    if (container && container.querySelectorAll('.meal-ing-row').length === 0) {
+      addMealIngredientRow('', '', '', true);
+    }
+  }
+  window.removeMealIngredientRow = removeMealIngredientRow;
+
+  function openMealRecipeModal(editId = null) {
+    const item = editId ? (allMealRecipes || []).find(m => Number(m.id) === Number(editId)) : null;
+    document.getElementById('meal-edit-id').value = item ? item.id : '';
+    document.getElementById('meal-modal-title').innerHTML = item ? '<span>✏️</span> <span>Sửa món ăn</span>' : '<span>🍳</span> <span>Thêm món ăn mới</span>';
+    document.getElementById('meal-input-name').value = item ? item.name : '';
+    document.getElementById('meal-input-category').value = item ? (item.category || 'Món mặn') : 'Món nước';
+    const yieldEl = document.getElementById('meal-input-yield');
+    if (yieldEl) yieldEl.value = item ? (item.yieldText || item.yield_text || '') : '';
+    const noteEl = document.getElementById('meal-input-note');
+    if (noteEl) noteEl.value = item ? (item.note || '') : '';
+
+    // Nạp datalist gợi ý từ Kho (supplies)
+    const dl = document.getElementById('meal-supply-datalist');
+    if (dl) {
+      dl.innerHTML = (allSupplies || []).map(s => `<option value="${t8_escapeMealHtml(s.name)}"></option>`).join('');
+    }
+
+    const rowsWrap = document.getElementById('meal-ingredients-rows');
+    if (rowsWrap) {
+      rowsWrap.innerHTML = '';
+      const ings = item && Array.isArray(item.ingredients) ? item.ingredients : [];
+      if (ings.length > 0) {
+        ings.forEach(i => {
+          const nm = typeof i === 'string' ? i : (i?.name || '');
+          const rawQt = typeof i === 'object' && i ? (i.qty || '') : '';
+          const sp = t8_splitQtyAndUnit(rawQt);
+          addMealIngredientRow(nm, sp.num, sp.unit, false);
+        });
+      } else {
+        addMealIngredientRow('', '', '', false);
+        addMealIngredientRow('', '', '', false);
+      }
+    }
+    openModal('modal-meal-recipe');
+  }
+  window.openMealRecipeModal = openMealRecipeModal;
+
+  function submitMealRecipe() {
+    const id = document.getElementById('meal-edit-id').value.trim();
+    const name = document.getElementById('meal-input-name').value.trim();
+    const category = document.getElementById('meal-input-category').value;
+    const yieldText = (document.getElementById('meal-input-yield')?.value || '').trim();
+    const note = (document.getElementById('meal-input-note')?.value || '').trim();
+
+    const ingredients = [];
+    document.querySelectorAll('#meal-ingredients-rows .meal-ing-row').forEach(row => {
+      const ingName = (row.querySelector('.meal-ing-name')?.value || '').trim();
+      const ingNum = (row.querySelector('.meal-ing-num')?.value || '').trim();
+      const ingUnit = (row.querySelector('.meal-ing-unit')?.value || '').trim();
+      if (ingName) {
+        let combinedQty = '';
+        if (ingNum && ingUnit) {
+          combinedQty = /^[a-zA-Z]/.test(ingUnit) ? `${ingNum}${ingUnit}` : `${ingNum} ${ingUnit}`;
+        } else if (ingNum) {
+          combinedQty = ingNum;
+        } else if (ingUnit) {
+          combinedQty = ingUnit;
+        }
+        ingredients.push({ name: ingName, qty: combinedQty });
+      }
+    });
+
+    if (!name || ingredients.length === 0) {
+      if (typeof showToast === 'function') showToast('⚠️ Nhập tên món ăn và ít nhất 1 nguyên liệu!', true);
+      return;
+    }
+
+    const btn = document.getElementById('btn-save-meal-recipe');
+    if (btn) { btn.innerText = 'Đang lưu...'; btn.disabled = true; }
+
+    const payload = { id: id ? Number(id) : undefined, name, category, yieldText, note, ingredients };
+    if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.saveMealRecipe === 'function') {
+      google.script.run.withSuccessHandler(function(res) {
+        if (btn) { btn.innerText = 'Lưu món ăn'; btn.disabled = false; }
+        if (res && res.success && res.item) {
+          const idx = allMealRecipes.findIndex(x => Number(x.id) === Number(res.item.id));
+          if (idx >= 0) allMealRecipes[idx] = res.item;
+          else allMealRecipes.unshift(res.item);
+          selectedMealIds.add(String(res.item.id));
+          try { localStorage.setItem(getTab8TenantKey('tab8_meal_recipes_local'), JSON.stringify(allMealRecipes)); } catch(e) {}
+          closeModal('modal-meal-recipe');
+          renderMealRecipes();
+          if (typeof showToast === 'function') showToast(res.message || '✅ Đã lưu món ăn!');
+        } else if (typeof showToast === 'function') {
+          showToast('❌ ' + (res?.message || 'Lỗi lưu món ăn'), true);
+        }
+      }).withFailureHandler(function(err) {
+        if (btn) { btn.innerText = 'Lưu món ăn'; btn.disabled = false; }
+        if (typeof showToast === 'function') showToast('❌ Lỗi kết nối: ' + (err?.message || err), true);
+      }).saveMealRecipe(payload);
+    }
+  }
+  window.submitMealRecipe = submitMealRecipe;
+
+  function deleteMealRecipe(id) {
+    const item = (allMealRecipes || []).find(m => Number(m.id) === Number(id));
+    const doDel = function() {
+      allMealRecipes = allMealRecipes.filter(m => Number(m.id) !== Number(id));
+      selectedMealIds.delete(String(id));
+      try { localStorage.setItem(getTab8TenantKey('tab8_meal_recipes_local'), JSON.stringify(allMealRecipes)); } catch(e) {}
+      renderMealRecipes();
+      if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.deleteMealRecipe === 'function') {
+        google.script.run.withSuccessHandler(function(res) {
+          if (res && res.success && typeof showToast === 'function') showToast(res.message || '🗑️ Đã xóa món ăn!');
+        }).deleteMealRecipe(id);
+      }
+    };
+    if (typeof showConfirmModal === 'function') {
+      showConfirmModal('🗑️ Xóa món ăn', `Xóa món "${item ? item.name : ''}" khỏi danh sách?`, doDel, 'Xóa');
+    } else if (confirm(`Xóa món "${item ? item.name : ''}"?`)) {
+      doDel();
+    }
+  }
+  window.deleteMealRecipe = deleteMealRecipe;
+
+  function pushMealNeedBuyToChecklist() {
+    const { needBuy } = computeMealShoppingSplit();
+    if (needBuy.length === 0) {
+      if (typeof showToast === 'function') showToast('🎉 Đủ đồ trong Kho rồi, không có nguyên liệu nào cần mua!');
+      return;
+    }
+    let list = getQuickCheckData();
+    let addedCount = 0;
+    const now = Date.now();
+    needBuy.forEach((item, idx) => {
+      const label = item.mergedQty ? `${item.name} (${item.mergedQty})` : item.name;
+      const exists = list.some(x => t8_normMealText(x.text) === t8_normMealText(label) && !x.checked);
+      if (!exists) {
+        list.unshift({
+          id: 'qc_meal_' + now + '_' + idx,
+          text: label,
+          checked: false,
+          supplyRowIndex: item.supply ? item.supply.rowIndex : null
+        });
+        addedCount++;
+      }
+    });
+    if (addedCount > 0) {
+      saveQuickCheckData(list);
+      renderQuickCheckList();
+      if (typeof showToast === 'function') showToast(`🛒 Đã đẩy ${addedCount} nguyên liệu cần mua vào Checklist!`);
+      switchSupplySubTab('checklist');
+    } else if (typeof showToast === 'function') {
+      showToast('ℹ️ Các nguyên liệu này đã có sẵn trong Checklist!');
+      switchSupplySubTab('checklist');
+    }
+  }
+  window.pushMealNeedBuyToChecklist = pushMealNeedBuyToChecklist;
+
+  document.addEventListener("DOMContentLoaded", function() {
+    loadSupplies();
+  });
+</script>

@@ -1,0 +1,21 @@
+{
+  "name": "quanlytaichinh",
+  "version": "2.0.0",
+  "description": "Hệ thống Quản lý Tài chính & Kinh Doanh (Vercel + Neon Postgres)",
+  "scripts": {
+    "build": "node scripts/bundle-html.js",
+    "check": "node scripts/check-syntax.js"
+  },
+  "keywords": [
+    "apps-script",
+    "financial-app",
+    "wallets"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.0",
+    "@resvg/resvg-js": "^2.6.2",
+    "satori": "^0.64.3"
+  }
+}
