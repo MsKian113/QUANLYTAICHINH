@@ -13574,9 +13574,17 @@ Nhiệm vụ: Hãy trích xuất tất cả các dòng giao dịch thành mảng
           const finalPartnerName = matchedPartner ? matchedPartner.name : tenRaw;
           const finalPartnerId = matchedPartner ? String(matchedPartner.id) : normalizeCategoryId(formData.partnerId);
 
-          // Đồng bộ Thu Chi gia đình khi sửa công nợ (giữ/tạo/cập nhật/xóa dòng FAM_CN_... tương ứng)
-          const oldDebtRows = await sql`SELECT note FROM debts WHERE id = ${existingId} LIMIT 1`.catch(() => []);
-          const oldNote = oldDebtRows[0] ? String(oldDebtRows[0].note || '') : '';
+          // Lấy đầy đủ thông tin công nợ cũ để hoàn/điều chỉnh số dư ví khi đổi ví, đổi số tiền hoặc đổi loại Thu/Trả
+          const oldDebtRows = await sql`SELECT note, type, amount, wallet_id, wallet_name FROM debts WHERE id = ${existingId} LIMIT 1`.catch(() => []);
+          const oldDebtRow = oldDebtRows[0] || {};
+          const oldNote = String(oldDebtRow.note || '');
+          const oldDebtType = String(oldDebtRow.type || 'THU').toUpperCase();
+          const oldDebtAmt = Number(oldDebtRow.amount || 0);
+          const oldDebtWalletId = String(oldDebtRow.wallet_id || '').trim();
+          const oldDebtWalletName = String(oldDebtRow.wallet_name || '').trim();
+          const oldDebtW = (oldDebtWalletId || oldDebtWalletName)
+            ? await findWalletByOrderName(sql, { walletId: oldDebtWalletId, walletName: oldDebtWalletName })
+            : null;
           const oldFamMatch = oldNote.match(/\[FAM:([^\]|]+)(?:\|HU:([^\]]+))?\]/);
           let linkedFamId = oldFamMatch ? String(oldFamMatch[1]).trim() : '';
           if (!linkedFamId) {
@@ -13642,6 +13650,44 @@ Nhiệm vụ: Hãy trích xuất tất cả các dòng giao dịch thành mảng
             WHERE id = ${existingId}
           `;
           savedId = existingId;
+
+          // Đối soát & cập nhật số dư ví cũ / ví mới khi sửa công nợ
+          const oldIsThu = (oldDebtType === 'THU' || oldDebtType === 'CHO_VAY');
+          const oldDelta = oldDebtAmt > 0 ? (oldIsThu ? -oldDebtAmt : oldDebtAmt) : 0;
+          const newDelta = amount > 0 ? (loai === 'THU' ? -amount : amount) : 0;
+          let editedDebtBalAfter = resolvedDebtW ? Number(resolvedDebtW.current_balance || 0) : 0;
+
+          const applyDebtWalletDelta = async (walletObj, deltaVal) => {
+            if (!walletObj || !deltaVal) return walletObj ? Number(walletObj.current_balance || 0) : 0;
+            const curBal = Number(walletObj.current_balance || 0);
+            const nextBal = curBal + deltaVal;
+            const isCred = String(walletObj.type || '').toUpperCase() === 'CREDIT';
+            if (isCred) {
+              const nextDebt = Math.max(0, Number(walletObj.debt || 0) - deltaVal);
+              await sql`UPDATE wallets SET current_balance = ${nextBal}, debt = ${nextDebt} WHERE id = ${walletObj.id}`;
+              updatedWallets.push({ id: walletObj.id, name: walletObj.name, current_balance: nextBal, balance: nextBal, debt: nextDebt });
+            } else {
+              await sql`UPDATE wallets SET current_balance = ${nextBal} WHERE id = ${walletObj.id}`;
+              updatedWallets.push({ id: walletObj.id, name: walletObj.name, current_balance: nextBal, balance: nextBal });
+            }
+            return nextBal;
+          };
+
+          const isSameWallet = Boolean(oldDebtW && resolvedDebtW && String(oldDebtW.id) === String(resolvedDebtW.id));
+          if (isSameWallet) {
+            const diffDelta = newDelta - oldDelta;
+            if (diffDelta !== 0) {
+              editedDebtBalAfter = await applyDebtWalletDelta(resolvedDebtW, diffDelta);
+            }
+          } else {
+            if (oldDebtW && oldDelta !== 0) {
+              await applyDebtWalletDelta(oldDebtW, -oldDelta);
+            }
+            if (resolvedDebtW && newDelta !== 0) {
+              editedDebtBalAfter = await applyDebtWalletDelta(resolvedDebtW, newDelta);
+            }
+          }
+
           if (walletId || walletName) {
             const isCreditDebt = resolvedDebtW ? String(resolvedDebtW.type).toUpperCase() === 'CREDIT' : false;
             const debtStmtDate = isCreditDebt ? (getCardDefaultPaymentStatementMonth(date, resolvedDebtW.closing_date) + '-01') : '';
@@ -13653,13 +13699,15 @@ Nhiệm vụ: Hãy trích xuất tất cả các dòng giao dịch thành mảng
               eventType: loai === 'THU' ? 'LEND_MONEY' : 'BORROW_MONEY',
               effectType: isCreditDebt ? 'CARD_DEBT' : 'CASH',
               amount,
-              balanceAfter: resolvedDebtW ? Number(resolvedDebtW.current_balance || 0) : 0,
+              balanceAfter: editedDebtBalAfter,
               note: `${loai === 'THU' ? '[Cho vay]' : '[Đi vay]'} ${finalPartnerName}${content ? ' (' + content + ')' : ''}`,
               orderId: existingId,
               status: 'POSTED',
               direction: loai === 'THU' ? (isCreditDebt ? 'INCREASE' : 'OUT') : (isCreditDebt ? 'DECREASE' : 'IN'),
               sourceModule: 'Debt'
             });
+          } else if (oldDebtW) {
+            await sql`UPDATE wallet_ledger SET status = 'DELETED' WHERE order_id = ${existingId}`.catch(() => {});
           }
         } else {
           const names = tenRaw.split(/[,;\n]+/).map(n => n.trim()).filter(n => n.length > 0);
