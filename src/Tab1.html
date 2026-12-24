@@ -13014,9 +13014,14 @@ Ví dụ:
         // 0B. Hỗ trợ định dạng Revolut / Thẻ Nhật Bản copy từ app: "2026/11/08 Times Car Rental ¥1 支払先：..."
         const revJpRegex = /^(\d{4}[\/\-\.]\d{1,2}[\/\-\.]\d{1,2})\s+(.*?)\s*[¥￥]([\d,]+)/;
         const testLines = baseClean.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const datedTestLinesCount = testLines.filter(l => /^\d{4}[\/\-\.]\d{1,2}[\/\-\.]\d{1,2}\b/.test(l)).length;
         const jpRevMatches = [];
         testLines.forEach(l => {
-            const m = l.match(revJpRegex);
+            // Bỏ qua dòng TSV sao kê chuẩn có cột số tiền/số dư ở cuối (vd: Rakuten Bank có "(内消費税 ￥13)\t-145\t209,989")
+            if (/\t[-+▲△]?[\d,]+(?:\s*円)?(?:\t[-+▲△]?[\d,]+(?:\s*円)?)?\s*$/.test(l)) return;
+            // Bỏ qua nếu ký hiệu ¥/￥ nằm trong ngoặc chú thích thuế như "(内消費税 ￥13)"
+            const lineWithoutParenTax = l.replace(/[（(][^）)]*[¥￥][\d,]+[^）)]*[）)]/g, '');
+            const m = lineWithoutParenTax.match(revJpRegex);
             if (m) {
                 const p = m[1].split(/[\/\-\.]/);
                 const dateStr = `${p[0]}/${p[1].padStart(2, '0')}/${p[2].padStart(2, '0')}`;
@@ -13035,7 +13040,7 @@ Ví dụ:
                 });
             }
         });
-        if (jpRevMatches.length > 0) {
+        if (jpRevMatches.length > 0 && (datedTestLinesCount <= 1 || jpRevMatches.length >= Math.ceil(datedTestLinesCount * 0.6))) {
             return jpRevMatches;
         }
 
