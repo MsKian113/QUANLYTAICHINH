@@ -5561,11 +5561,19 @@ async function attachWalletCheckpointMetaHelper(sql, walletList, prefetchedMeta 
         END) AS net_amt
       FROM wallet_ledger
       WHERE (
-          COALESCE(NULLIF(TRIM(statement_date), ''), transaction_date) LIKE ${curYmPrefix}
-          OR COALESCE(NULLIF(TRIM(statement_date), ''), transaction_date) LIKE ${curMmYyyySuffix}
+          (CASE
+            WHEN UPPER(COALESCE(event_type, '')) IN ('CARD_SETTLE', 'CARD_PAYMENT')
+            THEN transaction_date
+            ELSE COALESCE(NULLIF(TRIM(statement_date), ''), transaction_date)
+          END) LIKE ${curYmPrefix}
+          OR (CASE
+            WHEN UPPER(COALESCE(event_type, '')) IN ('CARD_SETTLE', 'CARD_PAYMENT')
+            THEN transaction_date
+            ELSE COALESCE(NULLIF(TRIM(statement_date), ''), transaction_date)
+          END) LIKE ${curMmYyyySuffix}
         )
         AND UPPER(COALESCE(status, '')) NOT IN ('CANCELLED', 'VOID', 'REVERSED', 'DELETED', 'PENDING', 'PRE_ORDER', 'PREORDER', 'CHO_TRU_THE')
-        AND UPPER(COALESCE(event_type, '')) NOT IN ('PREORDER_HOLD', 'RECONCILE_ADJUST', 'BALANCE_ADJUST')
+        AND UPPER(COALESCE(event_type, '')) NOT IN ('PREORDER_HOLD', 'RECONCILE_ADJUST', 'BALANCE_ADJUST', 'BALANCE_ADJUSTMENT')
         AND UPPER(COALESCE(effect_type, '')) <> 'PREORDER_HOLD'
       GROUP BY wallet_id, wallet_name
     `.catch(e => {
@@ -5625,7 +5633,12 @@ async function attachWalletCheckpointMetaHelper(sql, walletList, prefetchedMeta 
       const cp = (wid && cpById.get(wid)) || (wname && cpByName.get(wname)) || null;
       const recDt = (wid && recById.get(wid)) || (wname && recByName.get(wname)) || '';
       const rawCm = cmByKey.get(String(idx)) || 0;
-      const curMonthDebt = Math.max(0, Math.round(Number(rawCm || 0)));
+      const isCreditW = String(w.type || '').toUpperCase() === 'CREDIT';
+      const totalDebtW = Math.max(0, Math.round(Number(w.debt || 0)));
+      let curMonthDebt = Math.max(0, Math.round(Number(rawCm || 0)));
+      if (isCreditW) {
+        curMonthDebt = Math.min(curMonthDebt, totalDebtW);
+      }
       return {
         ...w,
         checkpoint_date: cp ? (formatYMDToDDMMYYYY(cp.checkpoint_date) || String(cp.checkpoint_date || '')) : (w.checkpoint_date || ''),
