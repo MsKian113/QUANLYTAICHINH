@@ -2794,33 +2794,17 @@
       <!-- SUBTAB 4: ĐỐI SOÁT SAO KÊ NGÂN HÀNG (BANK RECONCILIATION) -->
       <!-- ========================================================================= -->
       <div id="subtab-reconcile" class="space-y-3.5 hidden">
-        <!-- CARD CHỌN VÍ/THẺ ĐỐI SOÁT -->
-        <div class="bg-white p-3.5 rounded-2xl shadow-xs border border-slate-200/90 space-y-3">
-          <div class="flex items-center justify-between">
-            <h3 class="text-xs font-black text-slate-800 flex items-center gap-1.5">
-              <span>⚖️</span>
-              <span>Đối Soát Sao Kê Ngân Hàng</span>
-            </h3>
-            <button onclick="refreshReconcileData()" class="text-[10px] text-blue-600 hover:text-blue-700 font-bold flex items-center gap-1 bg-blue-50 px-2.5 py-1 rounded-lg transition active:scale-95 cursor-pointer">
-              <span>🔄</span> <span>Làm Mới</span>
-            </button>
-          </div>
-
-          <div class="flex items-center gap-2">
-            <label class="text-[11px] font-bold text-slate-600 shrink-0 whitespace-nowrap">Chọn Thẻ/Ví:</label>
-            <div class="relative flex-1">
-              <input type="text" id="rec-wallet-input" list="rec-wallet-datalist" placeholder="Nhập tên ví hoặc chọn..." oninput="onReconcileWalletInput(this.value)" onchange="onReconcileWalletInputChange(this.value)" class="w-full bg-slate-50 border border-slate-200 text-slate-800 text-xs font-bold rounded-xl px-3 py-1.5 outline-none focus:border-blue-400 focus:bg-white transition cursor-pointer" />
-              <datalist id="rec-wallet-datalist"></datalist>
-              <select id="rec-wallet-select" class="hidden" onchange="onReconcileWalletChange()"></select>
-            </div>
-          </div>
-
-          <div id="rec-stmt-month-row" class="flex items-center justify-between gap-2 bg-slate-50/80 border border-slate-200 rounded-xl px-2.5 py-1.5">
-            <label class="text-[11px] font-bold text-slate-600 shrink-0 whitespace-nowrap">Kỳ sao kê:</label>
-            <div id="rec-stmt-pills" class="flex items-center gap-1.5 flex-wrap justify-end"></div>
-            <input type="hidden" id="rec-stmt-month" value="" />
-            <input type="hidden" id="rec-stmt-year" value="" />
-          </div>
+        <!-- CARD CHỌN KỲ SAO KÊ (Ẩn dòng Chọn Thẻ/Ví thừa vì đã chọn thẻ từ ngoài) -->
+        <div class="hidden">
+          <input type="text" id="rec-wallet-input" list="rec-wallet-datalist" oninput="onReconcileWalletInput(this.value)" onchange="onReconcileWalletInputChange(this.value)" />
+          <datalist id="rec-wallet-datalist"></datalist>
+          <select id="rec-wallet-select" onchange="onReconcileWalletChange()"></select>
+        </div>
+        <div id="rec-stmt-month-row" class="bg-white border border-slate-200/90 rounded-2xl shadow-xs px-3 py-2 flex items-center justify-between gap-2">
+          <label class="text-[11px] font-bold text-slate-600 shrink-0 whitespace-nowrap">Kỳ sao kê:</label>
+          <div id="rec-stmt-pills" class="flex items-center gap-1.5 flex-wrap justify-end"></div>
+          <input type="hidden" id="rec-stmt-month" value="" />
+          <input type="hidden" id="rec-stmt-year" value="" />
         </div>
 
         <!-- CARD NHẬP DỮ LIỆU SAO KÊ -->
@@ -17657,6 +17641,20 @@ Ví dụ:
         }
 
         let html = '';
+        const prevUnmatchableCount = matched.filter(m =>
+            (m.matchType === 'PREV_BATCH' || m.status === 'MATCHED_PREV_BATCH') &&
+            m.matchReason !== 'BEFORE_CHECKPOINT' &&
+            !(m.bank && m.bank.matchReason === 'BEFORE_CHECKPOINT')
+        ).length;
+        if (prevUnmatchableCount >= 2) {
+            html += `
+            <div class="flex items-center justify-between bg-rose-50/70 border border-rose-200 rounded-xl px-2.5 py-1.5 mb-1">
+                <span class="text-[10.5px] font-bold text-rose-800">Có ${prevUnmatchableCount} khoản đã khớp đợt trước</span>
+                <button type="button" onclick="unmatchAllPrevReconciledUI()" class="px-2 py-0.5 bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold rounded-lg shadow-2xs transition cursor-pointer">
+                    ↩️ Hủy hết đợt trước (${prevUnmatchableCount})
+                </button>
+            </div>`;
+        }
         matched.forEach((m, mIdx) => {
             const appId = String((m.app && m.app.id) || m._prevAppTxId || (m.bank && m.bank._prevAppTxId) || '').replace(/'/g, "\\'");
             const bankSig = String((m.bank && m.bank.sig) || m.sig || '').replace(/'/g, "\\'");
@@ -17884,6 +17882,57 @@ Ví dụ:
 
         listEl.innerHTML = html;
     }
+
+    function unmatchAllPrevReconciledUI() {
+        const res = window.rec_lastResult;
+        const prevList = (res && Array.isArray(res.alreadyReconciled)) ? res.alreadyReconciled : [];
+        const targets = prevList.filter(p => p && p.matchReason !== 'BEFORE_CHECKPOINT');
+        if (targets.length === 0) return;
+
+        showConfirmModal(
+            "↩️ Hủy khớp tất cả đợt trước",
+            `Bạn có chắc chắn muốn hủy khớp toàn bộ ${targets.length} khoản đã khớp đợt trước để chuyển sang mục Chưa khớp và đối soát lại không?`,
+            async function() {
+                const wInfo = getReconcileSelectedWallet();
+                const walletId = (res && res.walletId) || wInfo.walletId || '';
+                const walletName = (res && res.walletName) || wInfo.walletName || '';
+                const token = localStorage.getItem('FIN_SESSION_TOKEN') || window.CURRENT_SESSION_TOKEN || '';
+                showToast(`⏳ Đang hủy khớp ${targets.length} khoản...`, false);
+                try {
+                    await Promise.all(targets.map(item =>
+                        fetch('/api/gas', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Authorization': token ? ('Bearer ' + token) : ''
+                            },
+                            body: JSON.stringify({
+                                action: 'unmatchReconciledTransaction',
+                                args: [{
+                                    walletId,
+                                    walletName,
+                                    appTxId: String(item._prevAppTxId || ''),
+                                    bankSignature: String(item.sig || '')
+                                }]
+                            })
+                        }).catch(() => {})
+                    ));
+                    if (!Array.isArray(res.missingInApp)) res.missingInApp = [];
+                    const targetSet = new Set(targets);
+                    targets.forEach(item => res.missingInApp.push(item));
+                    res.alreadyReconciled = prevList.filter(p => !targetSet.has(p));
+                    res.summary = res.summary || {};
+                    res.summary.alreadyReconciledCount = res.alreadyReconciled.length;
+                    res.summary.missingInAppCount = res.missingInApp.length;
+                    renderReconciliationResults(res);
+                    showToast(`✅ Đã hủy khớp ${targets.length} khoản và chuyển sang tab Chưa khớp!`);
+                } catch (err) {
+                    showToast("❌ Lỗi hủy khớp: " + err, true);
+                }
+            }
+        );
+    }
+    window.unmatchAllPrevReconciledUI = unmatchAllPrevReconciledUI;
 
     function unmatchReconciledTxUI(appTxId, bankSig, idx) {
         showConfirmModal(
