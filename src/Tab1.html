@@ -12688,6 +12688,11 @@ Ví dụ:
     window.getReconcileSelectedStatementDate = getReconcileSelectedStatementDate;
 
     function onReconcileWalletChange() {
+        const postSum = document.getElementById('rec-post-action-summary');
+        if (postSum) {
+            postSum.classList.add('hidden');
+            postSum.innerHTML = '';
+        }
         initReconcileStatementMonth(false);
         const sel = document.getElementById('rec-wallet-select');
         const balEl = document.getElementById('rec-wallet-balance');
