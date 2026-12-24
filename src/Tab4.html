@@ -1987,7 +1987,9 @@
           if (extraOpts) extraOpts.classList.remove('hidden');
           if (lblName) lblName.innerText = "2. Tên Đối Tượng / Khách Nợ";
           if (inputName) inputName.placeholder = "Tên người mượn...";
-          if (lblSource) lblSource.innerText = "4. Tiền xuất ra từ Ví nào?";
+          if (lblSource) lblSource.innerHTML = '4. Tiền xuất ra từ Ví/Thẻ nào? <span class="text-rose-600 font-black">*</span>';
+          const srcInp = document.getElementById('add-debt-source');
+          if (srcInp) srcInp.placeholder = 'Bắt buộc chọn Ví/Thẻ xuất tiền...';
           if (inputAmount) inputAmount.className = "w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-bold text-emerald-600 outline-none focus:border-emerald-500";
           if (modalContent) modalContent.className = "modal-content !overflow-visible rounded-b-2xl border-t-4 border-emerald-500 !p-4 max-w-[360px] w-full";
           if (!isEditing && title) title.innerText = "💰 Ghi Khoản Cho Vay (Phải Thu)";
@@ -2264,6 +2266,35 @@
                   .settleDebtPayment(settlePayload);
           }
           return;
+      }
+
+      // BẮT BUỘC CHỌN NGUỒN TIỀN (VÍ/THẺ) KHI CHO VAY (THU) ĐỂ KHÔNG BỊ THIẾU NGUỒN
+      const isEditingCheckpoint = Boolean(id && String(id).startsWith('CN_CP_'));
+      if (loai === 'THU' && !isEditingCheckpoint) {
+          const srcInp = document.getElementById('add-debt-source');
+          if (!nguon) {
+              showToast("⚠️ Khoản Cho vay bắt buộc phải chọn Nguồn tiền (Ví/Thẻ)!", true);
+              if (srcInp) {
+                  srcInp.focus();
+                  if (typeof renderSuggest === 'function') renderSuggest('add-debt-source', 'nguon', true);
+              }
+              return;
+          }
+          const knownWallets = (Array.isArray(window.t1_walletsData) && window.t1_walletsData.length > 0)
+              ? window.t1_walletsData
+              : (Array.isArray(window.WALLET_LIST) ? window.WALLET_LIST : []);
+          if (knownWallets.length > 0) {
+              const nLow = nguon.toLowerCase();
+              const matchedW = knownWallets.find(w => String(typeof w === 'string' ? w : (w.name || '')).trim().toLowerCase() === nLow);
+              if (!matchedW) {
+                  showToast(`⚠️ Ví/Thẻ "${nguon}" chưa có trong danh sách! Vui lòng chọn đúng Ví/Thẻ có sẵn.`, true);
+                  if (srcInp) {
+                      srcInp.focus();
+                      if (typeof renderSuggest === 'function') renderSuggest('add-debt-source', 'nguon', true);
+                  }
+                  return;
+              }
+          }
       }
 
       const origText = btn ? btn.innerText : 'Lưu Khoản Nợ';

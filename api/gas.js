@@ -13724,6 +13724,16 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           return res.status(200).json({ success: false, message: 'Vui lòng nhập đầy đủ tên đối tượng và số tiền nợ (> 0)!' });
         }
 
+        const isCheckpointDebt = existingId.startsWith('CN_CP_');
+        if (loai === 'THU' && !isCheckpointDebt && !formData.allowEmptyWallet && !formData.skipWalletUpdate) {
+          if (!rawWalletId && !rawWalletName) {
+            return res.status(200).json({ success: false, message: '⚠️ Khoản Cho vay bắt buộc phải chọn Nguồn tiền (Ví/Thẻ)!' });
+          }
+          if (!resolvedDebtW) {
+            return res.status(200).json({ success: false, message: `⚠️ Không tìm thấy Ví/Thẻ "${rawWalletName || rawWalletId}"! Vui lòng chọn đúng Ví/Thẻ có sẵn.` });
+          }
+        }
+
         const updatedWallets = [];
         let savedId = existingId;
         const debtCatRows = await sql`SELECT id, type, name FROM categories WHERE type IN ('PARTNER', 'FAMILY') ORDER BY id ASC`.catch(() => []);
