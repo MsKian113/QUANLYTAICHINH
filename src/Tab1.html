@@ -5748,31 +5748,154 @@ Ví dụ:
 
             if (creditList.length > 0) {
                 creditHTML += '<div class="t1-wallet-grid">';
+                const curJstNow = new Date(Date.now() + 9 * 3600 * 1000);
+                const fallbackYmStr = curJstNow.toISOString().slice(0, 7);
+                const getCardMonthDebt = (w, fallbackDebt) => {
+                    const ymStr = String(w.current_month_ym || fallbackYmStr);
+                    const mNum = parseInt(ymStr.split('-')[1], 10) || (curJstNow.getUTCMonth() + 1);
+                    const mDebt = (w.current_month_debt !== undefined && w.current_month_debt !== null)
+                        ? Math.max(0, Math.round(Number(w.current_month_debt || 0)))
+                        : (() => {
+                            const cy = w.debtBreakdown && w.debtBreakdown.byCycle && w.debtBreakdown.byCycle[ymStr];
+                            return cy ? Math.round(Number(cy.familyAmt || 0) + Number(cy.businessAmt || 0)) : fallbackDebt;
+                        })();
+                    return { ymStr, mNum, mDebt };
+                };
+
+                // Gom các thẻ có cùng limit_group (từ 2 thẻ trở lên) vào 1 khung chung
+                const groupBuckets = new Map();
                 creditList.forEach(w => {
+                    const gRaw = String(w.limit_group || w.limitGroup || '').trim();
+                    if (!gRaw) return;
+                    const gKey = gRaw.toLowerCase();
+                    if (!groupBuckets.has(gKey)) groupBuckets.set(gKey, { label: gRaw, cards: [] });
+                    groupBuckets.get(gKey).cards.push(w);
+                });
+
+                const renderedGroupKeys = new Set();
+                const dotPalette = ['bg-rose-500', 'bg-amber-500', 'bg-sky-500', 'bg-violet-500', 'bg-emerald-500'];
+
+                creditList.forEach(w => {
+                    const gRaw = String(w.limit_group || w.limitGroup || '').trim();
+                    const gKey = gRaw.toLowerCase();
+                    const bucket = gKey ? groupBuckets.get(gKey) : null;
+
+                    // 1A. Render Hộp Nhóm Chung Hạn Mức (khi có >= 2 thẻ cùng nhóm)
+                    if (bucket && bucket.cards.length >= 2) {
+                        if (renderedGroupKeys.has(gKey)) return;
+                        renderedGroupKeys.add(gKey);
+
+                        const repMetrics = getCreditCardMetrics(bucket.cards[0]);
+                        const gLimit = repMetrics.limit;
+                        const gAvailable = repMetrics.available;
+                        const gPercent = repMetrics.percent;
+                        const gDebt = repMetrics.groupDebt;
+                        const gPreorder = repMetrics.groupPreorder;
+                        const safeGroupLabel = bucket.label.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                        const hasAnyUrgent = bucket.cards.some(c => {
+                            const r = (typeof t1_getCardSettlementReminder === 'function') ? t1_getCardSettlementReminder(c) : null;
+                            return Boolean(r && r.isUrgent);
+                        });
+
+                        let barSegmentsHtml = '';
+                        bucket.cards.forEach((c, idx) => {
+                            const cm = getCreditCardMetrics(c);
+                            const used = cm.debt + cm.preorder;
+                            const segPct = gLimit > 0 ? Math.min(100, Math.max(0, (used / gLimit) * 100)) : 0;
+                            if (segPct > 0) {
+                                const colorCls = dotPalette[idx % dotPalette.length];
+                                barSegmentsHtml += `<div class="${colorCls} h-1.5" style="width: ${segPct.toFixed(2)}%" title="${String(c.name || '').replace(/"/g, '&quot;')}: ${used.toLocaleString()} ¥"></div>`;
+                            }
+                        });
+
+                        let childRowsHtml = '';
+                        bucket.cards.forEach((c, idx) => {
+                            const cm = getCreditCardMetrics(c);
+                            const cDebt = cm.debt;
+                            const cPre = cm.preorder;
+                            const cSafeName = String(c.name || '').replace(/'/g, "\\'").replace(/"/g, "&quot;");
+                            const cSafeId = String(c.id || '').replace(/'/g, "\\'");
+                            const cRem = (typeof t1_getCardSettlementReminder === 'function') ? t1_getCardSettlementReminder(c) : null;
+                            const { ymStr, mNum, mDebt } = getCardMonthDebt(c, cDebt);
+                            const dotCls = dotPalette[idx % dotPalette.length];
+
+                            childRowsHtml += `
+                            <div class="px-2.5 py-1.5 hover:bg-slate-50/90 transition cursor-pointer ${(cRem && cRem.isUrgent) ? 'bg-rose-50/25' : ''}" onclick="openStatement('${cSafeName}', 'CREDIT', null, '${cSafeId}')">
+                                <div class="flex justify-between items-center gap-1">
+                                    <div class="flex items-center gap-1.5 truncate flex-1 min-w-0 pr-1">
+                                        <span class="w-1.5 h-1.5 rounded-full ${dotCls} shrink-0"></span>
+                                        <h4 class="text-[11px] font-bold text-slate-800 truncate" title="${c.name}">${c.name}</h4>
+                                        ${t1_renderWalletReconcileBadge(c)}
+                                    </div>
+                                    <div class="flex items-center gap-1 shrink-0">
+                                        <button onclick="event.stopPropagation(); openReconcileForWallet('${cSafeName}', '${cSafeId}')" title="Đối soát sao kê thẻ này" class="text-[9px] bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded border border-indigo-200 font-bold transition cursor-pointer flex items-center gap-0.5">
+                                            ⚖️ Đối soát
+                                        </button>
+                                        ${(cRem && cRem.isUrgent) ? `
+                                        <button onclick="event.stopPropagation(); openSettleModal('${cSafeName}', ${cRem.dueDebt || mDebt || cDebt}, '${cSafeId}')" title="Thanh toán tất toán ngay" class="text-[9.5px] bg-rose-600 hover:bg-rose-700 active:scale-95 text-white px-2 py-0.5 rounded-md font-black transition cursor-pointer flex items-center gap-0.5 shadow-xs animate-pulse">
+                                            💰 Tất toán
+                                        </button>
+                                        ` : `
+                                        <button onclick="event.stopPropagation(); openSettleModal('${cSafeName}', ${mDebt || cDebt}, '${cSafeId}')" title="Thanh toán tất toán" class="text-[9px] bg-blue-50 hover:bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded border border-blue-200 font-bold transition cursor-pointer flex items-center gap-0.5">
+                                            💰 Tất toán
+                                        </button>
+                                        `}
+                                    </div>
+                                </div>
+                                <div class="flex items-center gap-1.5 text-[9px] text-slate-500 pl-3 mt-0.5 overflow-x-auto no-scrollbar whitespace-nowrap">
+                                    <span title="Nợ sao kê kỳ tháng ${mNum}/${ymStr.slice(0, 4)}">Nợ T${mNum}: <b class="text-rose-600 font-bold">${mDebt.toLocaleString()} ¥</b></span>
+                                    <span class="text-slate-300">|</span>
+                                    <span>Pre: <b class="text-amber-600 font-bold">${cPre.toLocaleString()} ¥</b></span>
+                                    <span class="text-slate-300">|</span>
+                                    <span title="Tổng dư nợ tích lũy riêng thẻ này">Tổng nợ: <b class="text-slate-700 font-mono">${cDebt.toLocaleString()} ¥</b></span>
+                                </div>
+                            </div>`;
+                        });
+
+                        creditHTML += `
+                        <div class="bg-white border ${hasAnyUrgent ? 'border-rose-300 ring-1 ring-rose-200' : 'border-violet-200/90'} rounded-xl shadow-sm overflow-hidden mb-1.5">
+                            <div class="px-2.5 py-2 bg-violet-50/40 border-b border-violet-100 space-y-1">
+                                <div class="flex justify-between items-center gap-1 flex-wrap">
+                                    <div class="flex items-center gap-1.5 min-w-0">
+                                        <span class="text-[9.5px] font-black bg-violet-100 text-violet-800 border border-violet-200 px-1.5 py-0.2 rounded-full shrink-0">🔗 ${safeGroupLabel}</span>
+                                        <span class="text-[9px] text-slate-500 font-semibold">${bucket.cards.length} thẻ chung HM</span>
+                                    </div>
+                                    <div class="flex items-center gap-1.5 text-[9px] whitespace-nowrap">
+                                        <span class="text-slate-600">KD chung: <b class="text-emerald-700 font-black">${gAvailable.toLocaleString()} ¥</b></span>
+                                        <span class="text-slate-300">·</span>
+                                        <span class="text-violet-700 font-semibold">HM: ${gLimit.toLocaleString()} ¥ (${gPercent}%)</span>
+                                    </div>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <div class="flex-1 bg-slate-200/80 rounded-full h-1.5 overflow-hidden flex">
+                                        ${barSegmentsHtml}
+                                    </div>
+                                    <span class="text-[8.5px] font-semibold text-slate-500 shrink-0 whitespace-nowrap" title="Tổng dư nợ cả nhóm (${gDebt.toLocaleString()} ¥)${gPreorder > 0 ? ' + Pre-order nhóm (' + gPreorder.toLocaleString() + ' ¥)' : ''}">Tổng nợ nhóm: <b class="text-slate-800 font-mono">${gDebt.toLocaleString()} ¥</b>${gPreorder > 0 ? ` <span class="text-amber-600 font-bold">(+${gPreorder.toLocaleString()} Pre)</span>` : ''}</span>
+                                </div>
+                            </div>
+                            <div class="divide-y divide-slate-100">
+                                ${childRowsHtml}
+                            </div>
+                        </div>`;
+                        return;
+                    }
+
+                    // 1B. Render Thẻ Độc Lập (không chung nhóm hoặc nhóm chỉ có 1 thẻ)
                     const metrics = getCreditCardMetrics(w);
                     const debt = metrics.debt;
                     const preorder = metrics.preorder;
                     const available = metrics.available;
                     const percent = metrics.percent;
                     const limit = metrics.limit;
-                    const rawBal = metrics.rawBal;
                     const safeName = String(w.name || '').replace(/'/g, "\\'").replace(/"/g, "&quot;");
                     const safeId = String(w.id || '').replace(/'/g, "\\'");
                     const rem = (typeof t1_getCardSettlementReminder === 'function') ? t1_getCardSettlementReminder(w) : null;
 
                     const limitGroupBadge = metrics.limitGroup
-                        ? `<span class="text-[8.5px] font-bold bg-violet-50 text-violet-700 border border-violet-200 px-1.5 py-0.2 rounded-full shrink-0" title="Nhóm hạn mức chung: ${metrics.limitGroup.replace(/"/g, '&quot;')} (${metrics.groupCardsCount} thẻ) · Tổng đã dùng nhóm: ${(metrics.groupDebt + metrics.groupPreorder).toLocaleString()} ¥ / ${limit.toLocaleString()} ¥">🔗 ${metrics.limitGroup.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</span>`
+                        ? `<span class="text-[8.5px] font-bold bg-violet-50 text-violet-700 border border-violet-200 px-1.5 py-0.2 rounded-full shrink-0" title="Nhóm hạn mức chung: ${metrics.limitGroup.replace(/"/g, '&quot;')} (${metrics.groupCardsCount} thẻ)">🔗 ${metrics.limitGroup.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</span>`
                         : '';
 
-                    const curJstNow = new Date(Date.now() + 9 * 3600 * 1000);
-                    const curYmStr = String(w.current_month_ym || curJstNow.toISOString().slice(0, 7));
-                    const curMonthNum = parseInt(curYmStr.split('-')[1], 10) || (curJstNow.getUTCMonth() + 1);
-                    const monthDebt = (w.current_month_debt !== undefined && w.current_month_debt !== null)
-                        ? Math.max(0, Math.round(Number(w.current_month_debt || 0)))
-                        : (() => {
-                            const cy = w.debtBreakdown && w.debtBreakdown.byCycle && w.debtBreakdown.byCycle[curYmStr];
-                            return cy ? Math.round(Number(cy.familyAmt || 0) + Number(cy.businessAmt || 0)) : debt;
-                        })();
+                    const { ymStr: curYmStr, mNum: curMonthNum, mDebt: monthDebt } = getCardMonthDebt(w, debt);
 
                     creditHTML += `
                     <div class="bg-white border ${(rem && rem.isUrgent) ? 'border-rose-300 ring-1 ring-rose-200 bg-rose-50/15' : 'border-slate-200/90'} rounded-xl p-2 px-2.5 shadow-sm hover:border-blue-400 transition cursor-pointer relative space-y-1 mb-1.5" onclick="openStatement('${safeName}', 'CREDIT', null, '${safeId}')">
