@@ -15005,12 +15005,13 @@ Ví dụ:
 
                 html += `
                 <div id="temp-row-${it.tempId}" class="p-2.5 rounded-xl border ${cardColor} space-y-1.5 transition">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center gap-1.5">
+                    <div class="flex items-center justify-between gap-1.5">
+                        <div class="flex items-center gap-1.5 flex-wrap">
                             <span class="font-mono text-xs font-bold text-slate-600">${formatStatementDate(it.date)}</span>
                             <span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-blue-100 text-blue-800">Ngân Hàng</span>
+                            ${!isProcessed && !isIgnored ? `<button onclick="openManualCombineModal(null, ${idx})" class="px-1.5 py-0.5 bg-white hover:bg-amber-50 text-amber-800 font-bold text-[9.5px] rounded-md border border-amber-300 shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-0.5" title="Ghép dòng sao kê này với 1 hoặc nhiều khoản trên App"><span>🔗</span><span>Ghép App</span></button>` : ''}
                         </div>
-                        <span class="font-mono text-xs font-black ${amtClass}">${amtStr}</span>
+                        <span class="font-mono text-xs font-black ${amtClass} shrink-0">${amtStr}</span>
                     </div>
                     <div class="text-xs font-bold break-words">${safeNote}</div>
 
@@ -15241,65 +15242,90 @@ Ví dụ:
     }
     window.t1_openReconcileSourceDetail = t1_openReconcileSourceDetail;
 
-    function openManualCombineModal(singleAppId) {
-        if (singleAppId) {
-            window.rec_selectedMissingBankIds = new Set([singleAppId]);
-        }
-        const ids = Array.from(window.rec_selectedMissingBankIds);
-        if (ids.length === 0) {
-            showToast("⚠️ Vui lòng tick chọn ít nhất 1 khoản trên App để ghép khớp!", true);
+    function openManualCombineModal(singleAppId, singleBankIdx) {
+        const appMissing = (window.rec_lastResult && window.rec_lastResult.missingInBank) || [];
+        const bankMissing = (window.rec_lastResult && window.rec_lastResult.missingInApp) || [];
+
+        if (appMissing.length === 0) {
+            showToast("⚠️ Không có khoản nào trên App chưa khớp để ghép!", true);
             return;
         }
-        const bankMissing = (window.rec_lastResult && window.rec_lastResult.missingInApp) || [];
         if (bankMissing.length === 0) {
             showToast("⚠️ Không có dòng sao kê ngân hàng nào chưa khớp để ghép!", true);
             return;
         }
 
-        const appMissing = (window.rec_lastResult && window.rec_lastResult.missingInBank) || [];
-        const selectedApps = appMissing.filter(a => ids.includes(a.id));
-        const sumApp = selectedApps.reduce((s, a) => s + Math.round(Math.abs(Number(a.amount) || 0)), 0);
-
-        // Render App List
-        const appListEl = document.getElementById('mc-app-list');
-        const appTotalEl = document.getElementById('mc-app-total');
-        if (appTotalEl) appTotalEl.textContent = `${sumApp.toLocaleString()} ¥`;
-        if (appListEl) {
-            appListEl.innerHTML = selectedApps.map(a => `
-                <div class="flex items-center justify-between p-1.5 bg-white rounded-lg border border-blue-100 text-[11px]">
-                    <div class="truncate max-w-[170px]">
-                        <span class="font-mono text-slate-500 font-bold">${fmtVnDate(a.date)}</span>
-                        <span class="font-bold text-slate-800 ml-1 truncate">${escapeHtml(a.note || a.module || 'Khoản App')}</span>
-                    </div>
-                    <div class="flex items-center gap-1.5 shrink-0 ml-1">
-                        <span class="font-mono font-bold ${a.type === '+' ? 'text-emerald-600' : 'text-rose-600'}">
-                            ${a.type || '-'}${Number(a.amount).toLocaleString()} ¥
-                        </span>
-                        <button type="button" onclick="t1_openReconcileSourceDetail('${a.id}')" title="Xem nguồn gốc giao dịch" class="px-1.5 py-0.5 text-[9px] font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded cursor-pointer">
-                            🔍 Gốc
-                        </button>
-                    </div>
-                </div>
-            `).join('');
+        if (singleAppId) {
+            window.rec_selectedMissingBankIds = new Set([String(singleAppId)]);
+            window.rec_selectedCombineBankIndices.clear();
+        } else if (singleBankIdx !== undefined && singleBankIdx !== null) {
+            window.rec_selectedMissingBankIds = new Set();
+            window.rec_selectedCombineBankIndices = new Set([Number(singleBankIdx)]);
+        } else {
+            window.rec_selectedCombineBankIndices.clear();
         }
 
-        // Render Bank List with checkboxes
-        window.rec_selectedCombineBankIndices.clear();
-        renderCombineBankList(bankMissing, sumApp);
-
-        updateCombineSummary(sumApp, bankMissing);
+        renderCombineAppList(appMissing);
+        renderCombineBankList(bankMissing);
+        updateCombineSummary(appMissing, bankMissing);
         openModal('modal-manual-combine');
     }
 
-    function renderCombineBankList(bankMissing, targetAppSum) {
+    function renderCombineAppList(appMissing) {
+        const appListEl = document.getElementById('mc-app-list');
+        if (!appListEl) return;
+
+        // Đưa các khoản đang được tick lên đầu để dễ nhìn
+        const sorted = appMissing.map((a, i) => ({ a, i, checked: window.rec_selectedMissingBankIds.has(String(a.id)) }));
+        sorted.sort((x, y) => (y.checked ? 1 : 0) - (x.checked ? 1 : 0) || x.i - y.i);
+
+        appListEl.innerHTML = sorted.map(({ a, checked }) => `
+            <label class="flex items-start gap-2 p-1.5 rounded-lg border transition cursor-pointer ${checked ? 'bg-blue-50 border-blue-400 shadow-2xs' : 'bg-white border-slate-200 hover:bg-slate-50'} text-[11px]">
+                <input type="checkbox" onchange="toggleCombineAppItem('${String(a.id).replace(/'/g, "\\'")}')" ${checked ? 'checked' : ''} class="w-4 h-4 mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-400 cursor-pointer shrink-0" />
+                <div class="flex-1 min-w-0">
+                    <div class="flex items-center justify-between gap-1">
+                        <span class="font-mono text-slate-500 font-bold">${fmtVnDate(a.date)}</span>
+                        <div class="flex items-center gap-1 shrink-0">
+                            <span class="font-mono font-black ${a.type === '+' ? 'text-emerald-600' : 'text-rose-600'}">
+                                ${a.type || '-'}${Number(a.amount).toLocaleString()} ¥
+                            </span>
+                            <button type="button" onclick="event.preventDefault(); event.stopPropagation(); t1_openReconcileSourceDetail('${String(a.id).replace(/'/g, "\\'")}')" title="Xem nguồn gốc giao dịch" class="px-1 py-0.5 text-[9px] font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded cursor-pointer">
+                                🔍
+                            </button>
+                        </div>
+                    </div>
+                    <div class="font-bold text-slate-800 truncate mt-0.5" title="${escapeHtml(a.note || a.module || '')}">
+                        ${escapeHtml(a.note || a.module || 'Khoản App')}
+                    </div>
+                </div>
+            </label>
+        `).join('');
+    }
+
+    function toggleCombineAppItem(appId) {
+        const key = String(appId);
+        if (window.rec_selectedMissingBankIds.has(key)) {
+            window.rec_selectedMissingBankIds.delete(key);
+        } else {
+            window.rec_selectedMissingBankIds.add(key);
+        }
+        const appMissing = (window.rec_lastResult && window.rec_lastResult.missingInBank) || [];
+        const bankMissing = (window.rec_lastResult && window.rec_lastResult.missingInApp) || [];
+        renderCombineAppList(appMissing);
+        updateCombineSummary(appMissing, bankMissing);
+    }
+
+    function renderCombineBankList(bankMissing) {
         const bankListEl = document.getElementById('mc-bank-list');
         if (!bankListEl) return;
 
-        bankListEl.innerHTML = bankMissing.map((b, idx) => {
-            const isChecked = window.rec_selectedCombineBankIndices.has(idx);
+        const sorted = bankMissing.map((b, idx) => ({ b, idx, checked: window.rec_selectedCombineBankIndices.has(idx) }));
+        sorted.sort((x, y) => (y.checked ? 1 : 0) - (x.checked ? 1 : 0) || x.idx - y.idx);
+
+        bankListEl.innerHTML = sorted.map(({ b, idx, checked }) => {
             return `
-            <label class="flex items-start gap-2 p-2 rounded-xl border transition cursor-pointer ${isChecked ? 'bg-amber-100/70 border-amber-400 shadow-xs' : 'bg-white border-slate-200 hover:bg-slate-50'}">
-                <input type="checkbox" onchange="toggleCombineBankItem(${idx})" ${isChecked ? 'checked' : ''} class="w-4 h-4 mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-400 cursor-pointer shrink-0" />
+            <label class="flex items-start gap-2 p-2 rounded-xl border transition cursor-pointer ${checked ? 'bg-amber-100/70 border-amber-400 shadow-xs' : 'bg-white border-slate-200 hover:bg-slate-50'}">
+                <input type="checkbox" onchange="toggleCombineBankItem(${idx})" ${checked ? 'checked' : ''} class="w-4 h-4 mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-400 cursor-pointer shrink-0" />
                 <div class="flex-1 min-w-0">
                     <div class="flex items-center justify-between gap-1">
                         <span class="font-mono font-bold text-slate-600 text-[11px]">${fmtVnDate(b.date)}</span>
@@ -15321,34 +15347,39 @@ Ví dụ:
         } else {
             window.rec_selectedCombineBankIndices.add(idx);
         }
-        const ids = Array.from(window.rec_selectedMissingBankIds);
         const appMissing = (window.rec_lastResult && window.rec_lastResult.missingInBank) || [];
-        const selectedApps = appMissing.filter(a => ids.includes(a.id));
-        const sumApp = selectedApps.reduce((s, a) => s + Math.round(Math.abs(Number(a.amount) || 0)), 0);
         const bankMissing = (window.rec_lastResult && window.rec_lastResult.missingInApp) || [];
 
-        renderCombineBankList(bankMissing, sumApp);
-        updateCombineSummary(sumApp, bankMissing);
+        renderCombineBankList(bankMissing);
+        updateCombineSummary(appMissing, bankMissing);
     }
 
-    function updateCombineSummary(sumApp, bankMissing) {
+    function updateCombineSummary(appMissing, bankMissing) {
+        const appTotalEl = document.getElementById('mc-app-total');
         const sumElApp = document.getElementById('mc-summary-app');
         const sumElBank = document.getElementById('mc-summary-bank');
         const diffEl = document.getElementById('mc-summary-diff');
         const btnSubmit = document.getElementById('btn-submit-manual-combine');
 
+        const selectedApps = (appMissing || []).filter(a => window.rec_selectedMissingBankIds.has(String(a.id)));
+        const sumApp = selectedApps.reduce((s, a) => s + Math.round(Math.abs(Number(a.amount) || 0)), 0);
+
         let sumBank = 0;
         window.rec_selectedCombineBankIndices.forEach(idx => {
-            const b = bankMissing[idx];
+            const b = (bankMissing || [])[idx];
             if (b) sumBank += Math.round(Math.abs(Number(b.amount) || 0));
         });
 
+        if (appTotalEl) appTotalEl.textContent = `${sumApp.toLocaleString()} ¥ (${selectedApps.length} mục)`;
         if (sumElApp) sumElApp.textContent = `${sumApp.toLocaleString()} ¥`;
         if (sumElBank) sumElBank.textContent = `${sumBank.toLocaleString()} ¥`;
 
         const diff = Math.abs(sumApp - sumBank);
         if (diffEl) {
-            if (window.rec_selectedCombineBankIndices.size === 0) {
+            if (selectedApps.length === 0) {
+                diffEl.textContent = `Chưa chọn khoản trên App`;
+                diffEl.className = "font-mono font-bold text-slate-400";
+            } else if (window.rec_selectedCombineBankIndices.size === 0) {
                 diffEl.textContent = `Chưa chọn dòng sao kê`;
                 diffEl.className = "font-mono font-bold text-slate-400";
             } else if (diff === 0) {
@@ -15361,7 +15392,7 @@ Ví dụ:
         }
 
         if (btnSubmit) {
-            btnSubmit.disabled = (window.rec_selectedCombineBankIndices.size === 0);
+            btnSubmit.disabled = (selectedApps.length === 0 || window.rec_selectedCombineBankIndices.size === 0);
         }
     }
 
@@ -15376,7 +15407,7 @@ Ví dụ:
         const appMissing = (window.rec_lastResult && window.rec_lastResult.missingInBank) || [];
         const bankMissing = (window.rec_lastResult && window.rec_lastResult.missingInApp) || [];
 
-        const selectedApps = appMissing.filter(a => ids.includes(a.id));
+        const selectedApps = appMissing.filter(a => ids.includes(String(a.id)));
         const selectedBanks = bankIndices.map(i => bankMissing[i]).filter(Boolean);
 
         const wInfo = getReconcileSelectedWallet();
@@ -15395,7 +15426,7 @@ Ví dụ:
                             // Xóa các dòng bank đã ghép khỏi missingInApp
                             window.rec_lastResult.missingInApp = (window.rec_lastResult.missingInApp || []).filter(b => !selectedBanks.includes(b));
                             // Xóa các dòng app đã ghép khỏi missingInBank
-                            window.rec_lastResult.missingInBank = (window.rec_lastResult.missingInBank || []).filter(a => !ids.includes(a.id));
+                            window.rec_lastResult.missingInBank = (window.rec_lastResult.missingInBank || []).filter(a => !ids.includes(String(a.id)));
 
                             if (!Array.isArray(window.rec_lastResult.matched)) window.rec_lastResult.matched = [];
                             
