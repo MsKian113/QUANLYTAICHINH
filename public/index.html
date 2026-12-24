@@ -17152,9 +17152,10 @@ Ví dụ:
         const currentMatched = res.matched || [];
         const prevMatched = (res.alreadyReconciled || []).map(r => ({
             matchType: 'PREV_BATCH',
+            matchReason: r.matchReason || '',
             status: 'MATCHED_PREV_BATCH',
             bank: { date: r.date, ymd: r.ymd, amount: r.amount, type: r.type, note: r.note, sig: r.sig || '' },
-            app: { id: '', date: r.date, ymd: r.ymd, amount: r.amount, type: r.type, note: r.note, module: 'Đợt trước' }
+            app: { id: '', date: r.date, ymd: r.ymd, amount: r.amount, type: r.type, note: r.note, module: r.matchReason === 'BEFORE_CHECKPOINT' ? 'Trước mốc chốt' : 'Đợt trước' }
         }));
         const fullMatched = currentMatched.concat(prevMatched);
 
@@ -17279,7 +17280,9 @@ Ví dụ:
 
             let badgeHtml = '';
             if (isPrev) {
-                badgeHtml = '<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">🔒 Đã khớp đợt trước</span>';
+                badgeHtml = m.matchReason === 'BEFORE_CHECKPOINT'
+                    ? '<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800">🔒 Trước mốc chốt</span>'
+                    : '<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">🔒 Đã khớp đợt trước</span>';
             } else if (isCombined) {
                 badgeHtml = `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800">Khớp gộp (${m.itemsCount || 2} khoản)</span>`;
             } else if (isSkip) {

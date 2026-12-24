@@ -17534,6 +17534,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           : null;
 
         let bankEntries = parsedBankEntries;
+        let skippedBeforeCpEntries = [];
         let skippedBeforeCheckpointCount = 0;
         if (cpYmd && parsedBankEntries.length > 0) {
           const datedEntries = parsedBankEntries.filter(b => Boolean(b.ymd));
@@ -17549,13 +17550,22 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           }
 
           if (anchorIdx >= 0) {
-            bankEntries = parsedBankEntries.filter((_, idx) =>
-              isDescending ? (idx < anchorIdx) : (idx > anchorIdx)
-            );
+            bankEntries = [];
+            parsedBankEntries.forEach((b, idx) => {
+              const isAfter = isDescending ? (idx < anchorIdx) : (idx > anchorIdx);
+              if (isAfter) bankEntries.push(b);
+              else skippedBeforeCpEntries.push(b);
+            });
           } else {
-            bankEntries = parsedBankEntries.filter(b => !b.ymd || b.ymd > cpYmd);
+            // Không tìm thấy dòng neo khớp chính xác số dư chốt -> chỉ bỏ các dòng NGÀY TRƯỚC cpYmd (< cpYmd),
+            // giữ lại các dòng CÙNG NGÀY cpYmd để đối soát tránh bỏ sót giao dịch mới trong ngày chốt!
+            bankEntries = [];
+            parsedBankEntries.forEach(b => {
+              if (!b.ymd || b.ymd >= cpYmd) bankEntries.push(b);
+              else skippedBeforeCpEntries.push(b);
+            });
           }
-          skippedBeforeCheckpointCount = parsedBankEntries.length - bankEntries.length;
+          skippedBeforeCheckpointCount = skippedBeforeCpEntries.length;
         }
 
         // Nạp lịch sử đã đối soát của ví từ PostgreSQL
@@ -17852,6 +17862,70 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
             if (usedAlreadyRecIdx.has(i)) alreadyReconciled.splice(i, 1);
           }
         }
+
+        // Kiểm tra thêm các dòng nằm trước mốc chốt (skippedBeforeCpEntries):
+        // Nếu giao dịch App chưa đóng dấu chốt sổ vẫn chưa khớp mà có dòng trùng trong sao kê trước mốc chốt -> ghép khớp luôn!
+        const usedSkippedCpIdx = new Set();
+        appItems.forEach((a, aIdx) => {
+          if (matchedAppIdx.has(aIdx)) return;
+          let bestIdx = -1;
+          let bestDiff = 999;
+          skippedBeforeCpEntries.forEach((b, sIdx) => {
+            if (usedSkippedCpIdx.has(sIdx)) return;
+            if (b.type !== a.type) return;
+            if (Math.abs(b.amount - a.amount) > 1) return;
+            const bTs = parseRecTs(b.ymd || b.date);
+            let dayDiff = 999;
+            if (bTs && a._ts1) dayDiff = Math.min(dayDiff, Math.abs(Math.round((bTs - a._ts1) / DAY_MS)));
+            if (bTs && a._ts2) dayDiff = Math.min(dayDiff, Math.abs(Math.round((bTs - a._ts2) / DAY_MS)));
+            if (!bTs || (!a._ts1 && !a._ts2)) dayDiff = 0;
+            if (dayDiff <= 7 && dayDiff < bestDiff) {
+              bestDiff = dayDiff;
+              bestIdx = sIdx;
+            }
+          });
+          if (bestIdx >= 0) {
+            usedSkippedCpIdx.add(bestIdx);
+            matchedAppIdx.add(aIdx);
+            const b = skippedBeforeCpEntries[bestIdx];
+            matched.push({
+              matchType: bestDiff === 0 ? 'EXACT' : 'FUZZY_DATE',
+              status: 'MATCHED',
+              bank: { date: b.date, ymd: b.ymd, amount: b.amount, type: b.type, note: b.note, sig: b.sig },
+              app: {
+                id: a.id,
+                date: a.date,
+                ymd: a.ymd,
+                amount: a.amount,
+                type: a.type,
+                note: a.note,
+                module: a.module,
+                isPreorder: a.isPreorder,
+                paymentGroupId: a.paymentGroupId || '',
+                sourceModule: a.sourceModule || '',
+                sourceId: a.sourceId || '',
+                groupItems: a.groupItems || null,
+                groupSummary: a.groupSummary || null
+              }
+            });
+          }
+        });
+
+        // Đưa các dòng trước mốc chốt còn lại vào alreadyReconciled để hiển thị rõ ở tab Đã khớp (🔒 Trước mốc chốt)
+        // thay vì ẩn trắng làm báo "Đã khớp: 0 đơn" gây hiểu nhầm!
+        skippedBeforeCpEntries.forEach((b, sIdx) => {
+          if (usedSkippedCpIdx.has(sIdx)) return;
+          alreadyReconciled.push({
+            date: b.date,
+            ymd: b.ymd,
+            amount: b.amount,
+            type: b.type,
+            note: b.note,
+            sig: b.sig,
+            matchReason: 'BEFORE_CHECKPOINT'
+          });
+        });
+        skippedBeforeCheckpointCount = skippedBeforeCpEntries.length - usedSkippedCpIdx.size;
 
         const missingInBank = appItems
           .filter((_, idx) => !matchedAppIdx.has(idx))
