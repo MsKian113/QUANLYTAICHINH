@@ -247,6 +247,7 @@ async function ensureWalletIdSchema(sql, dbKey) {
       sql`ALTER TABLE bank_reconciliations ADD COLUMN IF NOT EXISTS wallet_id TEXT DEFAULT ''`.catch(() => {}),
       sql`ALTER TABLE wallet_checkpoints ADD COLUMN IF NOT EXISTS wallet_id TEXT DEFAULT ''`.catch(() => {}),
       sql`ALTER TABLE wallets ADD COLUMN IF NOT EXISTS settle_source_id TEXT DEFAULT ''`.catch(() => {}),
+      sql`ALTER TABLE wallets ADD COLUMN IF NOT EXISTS limit_group TEXT DEFAULT ''`.catch(() => {}),
       sql`ALTER TABLE split_expenses ADD COLUMN IF NOT EXISTS wallet_id TEXT DEFAULT ''`.catch(() => {}),
       sql`CREATE TABLE IF NOT EXISTS recurring_debts (
         id TEXT PRIMARY KEY,
@@ -5586,7 +5587,7 @@ async function attachWalletCheckpointMetaHelper(sql, walletList, prefetchedMeta 
 async function fetchActiveWalletsList(sql) {
   const rows = await sql`
     SELECT id, name, type, current_balance, initial_balance, total_increase, total_decrease,
-           credit_limit, debt, preorder, status, is_hidden, card_number, card_exp, card_cvv,
+           credit_limit, COALESCE(limit_group, '') as limit_group, debt, preorder, status, is_hidden, card_number, card_exp, card_cvv,
            closing_date, due_date, settle_source, settle_source_id, stmt_file_headers, stmt_paste_headers
     FROM wallets
     WHERE COALESCE(is_deleted, false) = false
@@ -5608,6 +5609,8 @@ async function fetchActiveWalletsList(sql) {
       total_decrease: Number(w.total_decrease || 0),
       creditLimit: Number(w.credit_limit || 0),
       credit_limit: Number(w.credit_limit || 0),
+      limit_group: String(w.limit_group || '').trim(),
+      limitGroup: String(w.limit_group || '').trim(),
       debt: Number(w.debt || 0),
       preorder: Number(w.preorder || 0),
       status: String(w.status || 'HOAT_DONG'),
@@ -9674,14 +9677,14 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           prefetchedKianEntryRows
         ] = await Promise.all([
           isKian ? sql`
-            SELECT id, name, type, current_balance, initial_balance, credit_limit, debt, preorder, status,
+            SELECT id, name, type, current_balance, initial_balance, credit_limit, COALESCE(limit_group, '') as limit_group, debt, preorder, status,
                    closing_date, due_date, settle_source, settle_source_id, stmt_file_headers, stmt_paste_headers,
                    card_number, card_exp, card_cvv, is_hidden, is_deleted,
                    COALESCE(linked_email, '') as linked_email, COALESCE(sender_filter, '') as sender_filter
             FROM wallets 
             ORDER BY id ASC
           ` : sql`
-            SELECT id, name, type, current_balance, initial_balance, credit_limit, debt, preorder, status,
+            SELECT id, name, type, current_balance, initial_balance, credit_limit, COALESCE(limit_group, '') as limit_group, debt, preorder, status,
                    closing_date, due_date, settle_source, settle_source_id, stmt_file_headers, stmt_paste_headers,
                    card_number, card_exp, card_cvv, is_hidden, is_deleted
             FROM wallets 
@@ -10528,6 +10531,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               current_balance: Number(w.current_balance || 0),
               initial_balance: Number(w.initial_balance || 0),
               credit_limit: Number(w.credit_limit || 0),
+              limit_group: String(w.limit_group || '').trim(),
+              limitGroup: String(w.limit_group || '').trim(),
               debt: Number(w.debt || 0),
               preorder: Number(w.preorder || 0),
               status: w.status || 'ACTIVE',
@@ -10574,6 +10579,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               current_balance: Number(w.current_balance || 0),
               initial_balance: Number(w.initial_balance || 0),
               credit_limit: Number(w.credit_limit || 0),
+              limit_group: String(w.limit_group || '').trim(),
+              limitGroup: String(w.limit_group || '').trim(),
               debt: Number(w.debt || 0),
               preorder: Number(w.preorder || 0),
               status: 'DELETED',
@@ -11124,7 +11131,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         if (isValid) {
           const [allWallets, historySet] = await Promise.all([
             sql`
-              SELECT id, name, type, current_balance, initial_balance, credit_limit, debt, preorder, status,
+              SELECT id, name, type, current_balance, initial_balance, credit_limit, COALESCE(limit_group, '') as limit_group, debt, preorder, status,
                      closing_date, due_date, settle_source, settle_source_id, stmt_file_headers, stmt_paste_headers,
                      card_number, card_exp, card_cvv, is_hidden, is_deleted
               FROM wallets
@@ -11152,6 +11159,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
                           Number(w.preorder || 0) > 0,
               credit_limit: Number(w.credit_limit || 0),
               limit: Number(w.credit_limit || 0),
+              limit_group: String(w.limit_group || '').trim(),
+              limitGroup: String(w.limit_group || '').trim(),
               current_balance: Number(w.current_balance || 0),
               initial_balance: Number(w.initial_balance || 0),
               closing_date: w.closing_date || '',
@@ -15591,6 +15600,10 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
 
         const wLinkedEmail = isKian ? String(payload.linkedEmail || payload.linked_email || '').trim() : '';
         const wSenderFilter = isKian ? String(payload.senderFilter || payload.sender_filter || '').trim() : '';
+        const hasLimitGroupPayload = (payload.limit_group !== undefined || payload.limitGroup !== undefined);
+        const wLimitGroup = isCreditType
+          ? String(payload.limit_group !== undefined ? payload.limit_group : (payload.limitGroup !== undefined ? payload.limitGroup : '')).trim()
+          : '';
 
         let savedId = id;
         if (existing.length > 0) {
@@ -15601,6 +15614,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
             SET name = ${wName},
                 type = ${wType},
                 credit_limit = ${wLimit},
+                limit_group = CASE WHEN ${!isCreditType || hasLimitGroupPayload} THEN ${wLimitGroup} ELSE COALESCE(limit_group, '') END,
                 closing_date = ${wCut},
                 due_date = ${wDue},
                 settle_source = ${wSettle},
@@ -15650,11 +15664,11 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           const finalCurBal = (!isCreditType) ? (hasCurBal ? curBal : (hasInitBal ? initBalNum : 0)) : 0;
           await sql`
             INSERT INTO wallets (
-              id, name, type, credit_limit, initial_balance, current_balance, debt, preorder,
+              id, name, type, credit_limit, limit_group, initial_balance, current_balance, debt, preorder,
               closing_date, due_date, settle_source, settle_source_id, stmt_file_headers, stmt_paste_headers,
               card_number, card_exp, card_cvv, status, is_deleted, is_hidden, created_at, updated_at
             ) VALUES (
-              ${newId}, ${wName}, ${wType}, ${wLimit}, ${finalInitBal}, ${finalCurBal}, 0, 0,
+              ${newId}, ${wName}, ${wType}, ${wLimit}, ${wLimitGroup}, ${finalInitBal}, ${finalCurBal}, 0, 0,
               ${wCut}, ${wDue}, ${wSettle}, ${wSettleId}, ${wFileH}, ${wPasteH},
               ${encCardNumber || null}, ${encCardExp || null}, ${encCardCvv || null}, 'ACTIVE', false, false, NOW(), NOW()
             )
@@ -15671,14 +15685,14 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
 
         const [rawUpdatedWallets, historySetAfter] = await Promise.all([
           isKian ? sql`
-            SELECT id, name, type, current_balance, initial_balance, credit_limit, debt, preorder, status,
+            SELECT id, name, type, current_balance, initial_balance, credit_limit, COALESCE(limit_group, '') as limit_group, debt, preorder, status,
                    closing_date, due_date, settle_source, settle_source_id, stmt_file_headers, stmt_paste_headers,
                    card_number, card_exp, card_cvv, is_deleted, is_hidden,
                    COALESCE(linked_email, '') as linked_email, COALESCE(sender_filter, '') as sender_filter
             FROM wallets 
             ORDER BY id ASC
           ` : sql`
-            SELECT id, name, type, current_balance, initial_balance, credit_limit, debt, preorder, status,
+            SELECT id, name, type, current_balance, initial_balance, credit_limit, COALESCE(limit_group, '') as limit_group, debt, preorder, status,
                    closing_date, due_date, settle_source, settle_source_id, stmt_file_headers, stmt_paste_headers,
                    card_number, card_exp, card_cvv, is_deleted, is_hidden
             FROM wallets 
@@ -15695,6 +15709,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               : (w.settle_source || '');
             return {
               ...w,
+              limit_group: String(w.limit_group || '').trim(),
+              limitGroup: String(w.limit_group || '').trim(),
               settle_source: resolvedSettle,
               settleSource: resolvedSettle,
               settleSourceId: w.settle_source_id || '',

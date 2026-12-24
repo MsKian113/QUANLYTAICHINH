@@ -1506,12 +1506,18 @@
                 if (u.debt !== undefined) target.debt = Number(u.debt || 0);
                 if (u.preorder !== undefined) target.preorder = Number(u.preorder || 0);
                 if (u.credit_limit !== undefined) target.credit_limit = Number(u.credit_limit || 0);
+                if (u.limit_group !== undefined || u.limitGroup !== undefined) {
+                    const lg = String(u.limit_group !== undefined ? u.limit_group : u.limitGroup || '').trim();
+                    target.limit_group = lg;
+                    target.limitGroup = lg;
+                }
                 if (u.closing_date !== undefined) target.closing_date = u.closing_date;
                 if (u.due_date !== undefined) target.due_date = u.due_date;
                 if (u.settle_source !== undefined) target.settle_source = u.settle_source;
                 if (u.settle_source_id !== undefined) target.settle_source_id = u.settle_source_id;
                 if (u.settlementReminder !== undefined) target.settlementReminder = u.settlementReminder;
             } else {
+                const lgNew = String(u.limit_group !== undefined ? u.limit_group : (u.limitGroup || '')).trim();
                 window.t1_walletsData.push({
                     id: u.id,
                     name: u.name,
@@ -1523,6 +1529,8 @@
                     debt: Number(u.debt || 0),
                     preorder: Number(u.preorder || 0),
                     credit_limit: Number(u.credit_limit || 0),
+                    limit_group: lgNew,
+                    limitGroup: lgNew,
                     closing_date: u.closing_date || '',
                     due_date: u.due_date || '',
                     settle_source: u.settle_source || '',
@@ -3605,9 +3613,16 @@ Ví dụ:
         </div>
 
         <div id="credit-limit-fields" class="space-y-2.5 pt-1 hidden">
-            <div>
-                <label class="block text-[9px] font-bold text-slate-500 uppercase mb-0.5">Hạn mức thẻ tín dụng (¥)</label>
-                <input type="number" id="wa-limit" placeholder="Ví dụ: 500000" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold focus:outline-none focus:ring-1 focus:ring-blue-400" />
+            <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                    <label class="block text-[9px] font-bold text-slate-500 uppercase mb-0.5">Hạn mức thẻ tín dụng (¥)</label>
+                    <input type="number" id="wa-limit" placeholder="Ví dụ: 1500000" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold focus:outline-none focus:ring-1 focus:ring-blue-400" />
+                </div>
+                <div>
+                    <label class="block text-[9px] font-bold text-violet-600 uppercase mb-0.5 truncate" title="Điền cùng tên nhóm cho các thẻ dùng chung 1 hạn mức (VD: SMBC)">Nhóm hạn mức chung</label>
+                    <input type="text" id="wa-limit-group" list="wa-limit-group-datalist" placeholder="VD: SMBC (để trống nếu riêng)" autocomplete="off" class="w-full bg-violet-50/40 border border-violet-300 rounded-lg px-2 py-1 text-xs font-bold text-violet-900 focus:outline-none focus:ring-1 focus:ring-violet-400 focus:bg-white" />
+                    <datalist id="wa-limit-group-datalist"></datalist>
+                </div>
             </div>
             <div class="grid grid-cols-2 gap-2.5">
                 <div>
@@ -4171,16 +4186,21 @@ Ví dụ:
         </div>
 
         <!-- HÀNG 3: Hàng Hạn mức và Ngày chốt sao kê chung một dòng -->
-        <div id="sec-row-3-limit-cut">
+        <div id="sec-row-3-limit-cut" class="space-y-1.5">
           <div class="grid grid-cols-2 gap-2">
             <div>
               <label class="block text-[10px] font-bold text-slate-600 uppercase mb-0.5 truncate">Hạn mức thẻ (¥)</label>
-              <input type="number" id="sec-card-limit" placeholder="VD: 500000" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:ring-1 focus:ring-indigo-500" />
+              <input type="number" id="sec-card-limit" placeholder="VD: 1500000" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:ring-1 focus:ring-indigo-500" />
             </div>
             <div>
               <label class="block text-[10px] font-bold text-slate-600 uppercase mb-0.5 truncate">Ngày chốt sao kê</label>
               <input type="number" id="sec-card-cut" placeholder="VD: 15 (ngày 1-31)" min="1" max="31" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:ring-1 focus:ring-indigo-500" />
             </div>
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold text-violet-700 uppercase mb-0.5 truncate" title="Điền cùng tên nhóm cho các thẻ dùng chung 1 hạn mức (VD: SMBC)">🔗 Nhóm hạn mức chung (tùy chọn)</label>
+            <input type="text" id="sec-card-limit-group" list="sec-card-limit-group-datalist" placeholder="VD: SMBC — điền giống nhau cho các thẻ dùng chung hạn mức" autocomplete="off" class="w-full bg-violet-50/40 border border-violet-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-violet-900 outline-none focus:ring-1 focus:ring-violet-500 focus:bg-white" />
+            <datalist id="sec-card-limit-group-datalist"></datalist>
           </div>
         </div>
 
@@ -4941,13 +4961,29 @@ Ví dụ:
         return isNaN(parsed) ? 0 : parsed;
     }
 
-    function getCreditCardMetrics(w) {
+    function t1_populateLimitGroupDatalist(datalistId) {
+        const dl = document.getElementById(datalistId);
+        if (!dl) return;
+        const allW = (window.t1_walletsData && window.t1_walletsData.length)
+            ? window.t1_walletsData
+            : ((window.SERVER_INITIAL_DATA && Array.isArray(window.SERVER_INITIAL_DATA.wallets)) ? window.SERVER_INITIAL_DATA.wallets : []);
+        const seen = new Map();
+        allW.forEach(w => {
+            if (!w || w.is_deleted || w.is_hidden || String(w.type || '').toUpperCase() !== 'CREDIT') return;
+            const g = String(w.limit_group || w.limitGroup || '').trim();
+            if (g && !seen.has(g.toLowerCase())) seen.set(g.toLowerCase(), g);
+        });
+        dl.innerHTML = Array.from(seen.values())
+            .sort((a, b) => a.localeCompare(b))
+            .map(g => `<option value="${g.replace(/"/g, '&quot;')}"></option>`)
+            .join('');
+    }
+    window.t1_populateLimitGroupDatalist = t1_populateLimitGroupDatalist;
+
+    function t1_getRawCreditCardMetrics(w) {
         const limit = parseMoneyNumber(w.credit_limit || w.limit || 0);
         const preorder = Math.max(0, parseMoneyNumber(w.preorder !== undefined ? w.preorder : (w.pending_preorder !== undefined ? w.pending_preorder : (w.preorder_amount || 0))));
         const rawBal = parseMoneyNumber(w.current_balance);
-        
-        // Với thẻ tín dụng: w.current_balance chính là Số Dư Khả Dụng (còn có thể quẹt tiếp)
-        let available = 0;
         let debt = 0;
 
         if (w.debt !== undefined && !isNaN(Number(w.debt))) {
@@ -4969,24 +5005,71 @@ Ví dụ:
             const dec = parseMoneyNumber(w.total_decrease || 0);
             debt = (inc > dec && dec > 0) ? dec : Math.max(0, dec - inc);
         }
+        return { rawBal, limit, debt, preorder };
+    }
 
-        if (w.available !== undefined && Number(w.available) >= 0) {
-            available = parseMoneyNumber(w.available);
-        } else if (limit > 0) {
-            available = Math.max(0, limit - debt - preorder);
+    function getCreditCardMetrics(w) {
+        const own = t1_getRawCreditCardMetrics(w || {});
+        const limitGroup = String((w && (w.limit_group || w.limitGroup)) || '').trim();
+        let limit = own.limit;
+        let debt = own.debt;
+        let preorder = own.preorder;
+        let available = 0;
+        let percent = 0;
+        let groupCardsCount = 1;
+        let groupDebt = debt;
+        let groupPreorder = preorder;
+
+        if (limitGroup) {
+            const groupKey = limitGroup.toLowerCase();
+            const allW = (window.t1_walletsData && window.t1_walletsData.length)
+                ? window.t1_walletsData
+                : ((window.SERVER_INITIAL_DATA && Array.isArray(window.SERVER_INITIAL_DATA.wallets)) ? window.SERVER_INITIAL_DATA.wallets : []);
+            const groupCards = allW.filter(c =>
+                c && !c.is_deleted && !c.is_hidden && c.status !== 'DELETED' &&
+                String(c.type || '').toUpperCase() === 'CREDIT' &&
+                String(c.limit_group || c.limitGroup || '').trim().toLowerCase() === groupKey
+            );
+            if (groupCards.length > 0) {
+                groupCardsCount = groupCards.length;
+                let maxLim = own.limit;
+                let sumD = 0;
+                let sumP = 0;
+                groupCards.forEach(c => {
+                    const rm = t1_getRawCreditCardMetrics(c);
+                    if (rm.limit > maxLim) maxLim = rm.limit;
+                    sumD += rm.debt;
+                    sumP += rm.preorder;
+                });
+                limit = maxLim;
+                groupDebt = sumD;
+                groupPreorder = sumP;
+            }
+            available = limit > 0 ? Math.max(0, limit - groupDebt - groupPreorder) : 0;
+            percent = limit > 0 ? Math.min(100, Math.max(0, Math.round(((groupDebt + groupPreorder) / limit) * 100))) : 0;
         } else {
-            available = Math.max(0, rawBal - preorder);
+            if (w && w.available !== undefined && Number(w.available) >= 0) {
+                available = parseMoneyNumber(w.available);
+            } else if (limit > 0) {
+                available = Math.max(0, limit - debt - preorder);
+            } else {
+                available = Math.max(0, own.rawBal - preorder);
+            }
+            percent = limit > 0 ? Math.min(100, Math.max(0, Math.round(((debt + preorder) / limit) * 100))) : 0;
         }
 
-        const percent = limit > 0 ? Math.min(100, Math.max(0, Math.round(((debt + preorder) / limit) * 100))) : 0;
-
         return {
-            rawBal: parseMoneyNumber(w.current_balance),
+            rawBal: own.rawBal,
             limit: limit,
+            ownLimit: own.limit,
             debt: debt,
             preorder: preorder,
             available: available,
-            percent: percent
+            percent: percent,
+            limitGroup: limitGroup,
+            groupCardsCount: groupCardsCount,
+            groupDebt: groupDebt,
+            groupPreorder: groupPreorder
         };
     }
 
@@ -7872,12 +7955,21 @@ Ví dụ:
 
         const activeWallets = walletsSource.filter(w => !w.is_hidden && w.status !== 'DELETED' && !w.is_deleted && !w.isVirtual && w.type !== 'VIRTUAL');
 
+        const countedLimitGroups = new Set();
         activeWallets.forEach(w => {
             const rawBal = parseMoneyNumber(w.current_balance);
             if (w.type === 'CREDIT') {
                 const metrics = getCreditCardMetrics(w);
                 totalCreditDebt += metrics.debt;
-                totalCreditLimit += metrics.limit;
+                if (metrics.limitGroup) {
+                    const gk = metrics.limitGroup.toLowerCase();
+                    if (!countedLimitGroups.has(gk)) {
+                        countedLimitGroups.add(gk);
+                        totalCreditLimit += metrics.limit;
+                    }
+                } else {
+                    totalCreditLimit += metrics.limit;
+                }
                 totalPreorderDebt += metrics.preorder;
             } else {
                 // Ưu tiên số dư thực tế từ Sổ Cái WalletLedger (current_balance)
@@ -8126,11 +8218,16 @@ Ví dụ:
                     const safeId = String(w.id || '').replace(/'/g, "\\'");
                     const rem = (typeof t1_getCardSettlementReminder === 'function') ? t1_getCardSettlementReminder(w) : null;
 
+                    const limitGroupBadge = metrics.limitGroup
+                        ? `<span class="text-[8.5px] font-bold bg-violet-50 text-violet-700 border border-violet-200 px-1.5 py-0.2 rounded-full shrink-0" title="Nhóm hạn mức chung: ${metrics.limitGroup.replace(/"/g, '&quot;')} (${metrics.groupCardsCount} thẻ) · Tổng đã dùng nhóm: ${(metrics.groupDebt + metrics.groupPreorder).toLocaleString()} ¥ / ${limit.toLocaleString()} ¥">🔗 ${metrics.limitGroup.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</span>`
+                        : '';
+
                     creditHTML += `
                     <div class="bg-white border ${(rem && rem.isUrgent) ? 'border-rose-300 ring-1 ring-rose-200 bg-rose-50/15' : 'border-slate-200/90'} rounded-xl p-2 px-2.5 shadow-sm hover:border-blue-400 transition cursor-pointer relative space-y-1 mb-1.5" onclick="openStatement('${safeName}', 'CREDIT', null, '${safeId}')">
                         <div class="flex justify-between items-center">
                             <div class="flex items-center gap-1.5 truncate flex-1 min-w-0 pr-1">
                                 <h4 class="text-[11px] font-bold text-slate-800 truncate" title="${w.name}">${w.name}</h4>
+                                ${limitGroupBadge}
                                 ${t1_renderWalletReconcileBadge(w)}
                             </div>
                             <div class="flex items-center gap-1 shrink-0">
@@ -8157,8 +8254,8 @@ Ví dụ:
                                 <span class="text-slate-300">|</span>
                                 <span>KD: <b class="text-emerald-700 font-bold">${available.toLocaleString()} ¥</b></span>
                             </div>
-                            <div class="text-[9px] text-slate-400 shrink-0 pl-1">
-                                Hạn mức: ${limit.toLocaleString()} ¥ (${percent}%)
+                            <div class="text-[9px] ${metrics.limitGroup ? 'text-violet-600 font-semibold' : 'text-slate-400'} shrink-0 pl-1">
+                                ${metrics.limitGroup ? 'HM chung' : 'Hạn mức'}: ${limit.toLocaleString()} ¥ (${percent}%)
                             </div>
                         </div>
 
@@ -9571,6 +9668,8 @@ Ví dụ:
         document.getElementById('wa-balance').value = "";
         if (document.getElementById('wa-initial-balance')) document.getElementById('wa-initial-balance').value = "";
         document.getElementById('wa-limit').value = "";
+        if (document.getElementById('wa-limit-group')) document.getElementById('wa-limit-group').value = "";
+        t1_populateLimitGroupDatalist('wa-limit-group-datalist');
         document.getElementById('wa-cut').value = "";
         document.getElementById('wa-pay').value = "";
         t1_populateSettleSourceSelect('wa-settle-source', '');
@@ -9612,6 +9711,7 @@ Ví dụ:
         }
         const delBtn2 = document.getElementById('btn-delete-wallet'); if (delBtn2) delBtn2.classList.add('hidden');
         t1_populateSettleSourceSelect('wa-settle-source', curW ? (curW.settle_source || curW.settleSource || '') : '');
+        t1_populateLimitGroupDatalist('wa-limit-group-datalist');
         
         const emailSyncBox = document.getElementById('wa-email-sync-container');
         const isKianUser = !window.isStienTenant;
@@ -9628,10 +9728,14 @@ Ví dụ:
         if (type === 'CREDIT') {
             document.getElementById('credit-limit-fields').classList.remove('hidden');
             document.getElementById('wa-limit').value = limit || "";
+            if (document.getElementById('wa-limit-group')) {
+                document.getElementById('wa-limit-group').value = curW ? (curW.limit_group || curW.limitGroup || '') : '';
+            }
             document.getElementById('wa-cut').value = cut || "";
             document.getElementById('wa-pay').value = pay || "";
         } else {
             document.getElementById('credit-limit-fields').classList.add('hidden');
+            if (document.getElementById('wa-limit-group')) document.getElementById('wa-limit-group').value = "";
         }
         openModal('modal-add-wallet');
     }
@@ -9656,6 +9760,7 @@ Ví dụ:
         btn.innerText = "Đang lưu..."; btn.disabled = true;
 
         const rawWaInit = document.getElementById('wa-initial-balance') ? document.getElementById('wa-initial-balance').value.trim() : '';
+        const waLimitGroupVal = (type === 'CREDIT' && document.getElementById('wa-limit-group')) ? document.getElementById('wa-limit-group').value.trim() : '';
         const requestId = (typeof generateClientRequestId === 'function') ? generateClientRequestId("REQ_W_") : ("REQ_W_" + Date.now());
         const payload = {
             requestId: requestId,
@@ -9667,6 +9772,8 @@ Ví dụ:
             initialBalance: rawWaInit !== '' ? Number(rawWaInit) : undefined,
             current_balance: Number(document.getElementById('wa-balance').value) || 0,
             credit_limit: Number(document.getElementById('wa-limit').value) || 0,
+            limit_group: waLimitGroupVal,
+            limitGroup: waLimitGroupVal,
             closing_date: document.getElementById('wa-cut').value,
             due_date: document.getElementById('wa-pay').value,
             settle_source: (document.getElementById('wa-settle-source') ? document.getElementById('wa-settle-source').value : ''),
@@ -13897,6 +14004,8 @@ Ví dụ:
         if (document.getElementById('sec-card-balance')) document.getElementById('sec-card-balance').value = '';
         if (document.getElementById('sec-card-initial-balance')) document.getElementById('sec-card-initial-balance').value = '';
         if (document.getElementById('sec-card-limit')) document.getElementById('sec-card-limit').value = '';
+        if (document.getElementById('sec-card-limit-group')) document.getElementById('sec-card-limit-group').value = '';
+        t1_populateLimitGroupDatalist('sec-card-limit-group-datalist');
         if (document.getElementById('sec-card-cut')) document.getElementById('sec-card-cut').value = '';
         if (document.getElementById('sec-card-pay')) document.getElementById('sec-card-pay').value = '';
         if (document.getElementById('sec-card-settle-source')) {
@@ -14151,6 +14260,11 @@ Ví dụ:
         if (document.getElementById('sec-card-limit')) {
             document.getElementById('sec-card-limit').value = foundLimit !== '' ? foundLimit : '';
         }
+        const foundLimitGroup = (card && (card.limit_group || card.limitGroup)) || (matchedW ? (matchedW.limit_group || matchedW.limitGroup) : '') || '';
+        if (document.getElementById('sec-card-limit-group')) {
+            document.getElementById('sec-card-limit-group').value = foundLimitGroup;
+        }
+        t1_populateLimitGroupDatalist('sec-card-limit-group-datalist');
         if (document.getElementById('sec-card-cut')) {
             document.getElementById('sec-card-cut').value = foundCut;
         }
@@ -14403,6 +14517,7 @@ Ví dụ:
         if (btn) { btn.innerText = "Đang lưu & mã hóa..."; btn.disabled = true; }
 
         const cardLimitVal = document.getElementById('sec-card-limit') ? document.getElementById('sec-card-limit').value.trim() : '';
+        const cardLimitGroupVal = (cardTypeVal === 'CREDIT' && document.getElementById('sec-card-limit-group')) ? document.getElementById('sec-card-limit-group').value.trim() : '';
         const cardCutVal = document.getElementById('sec-card-cut') ? document.getElementById('sec-card-cut').value.trim() : '';
         const cardPayVal = document.getElementById('sec-card-pay') ? document.getElementById('sec-card-pay').value.trim() : '';
         const cardSettleSourceVal = document.getElementById('sec-card-settle-source') ? document.getElementById('sec-card-settle-source').value.trim() : '';
@@ -14426,6 +14541,8 @@ Ví dụ:
             initialBalance: cardInitialBalanceVal !== '' ? Number(cardInitialBalanceVal) : undefined,
             initial_balance: cardInitialBalanceVal !== '' ? Number(cardInitialBalanceVal) : undefined,
             limit: cardLimitVal,
+            limit_group: cardLimitGroupVal,
+            limitGroup: cardLimitGroupVal,
             closingDate: cardCutVal,
             dueDate: cardPayVal,
             settleSource: cardSettleSourceVal,
@@ -14458,6 +14575,8 @@ Ví dụ:
                 found.type = cardTypeVal;
                 found.limit = Number(cardLimitVal) || 0;
                 found.credit_limit = Number(cardLimitVal) || 0;
+                found.limit_group = cardLimitGroupVal;
+                found.limitGroup = cardLimitGroupVal;
                 found.initial_balance = cardInitialBalanceVal !== '' ? Number(cardInitialBalanceVal) : (found.initial_balance || 0);
                 found.current_balance = cardBalanceVal !== '' ? Number(cardBalanceVal) : (found.current_balance || found.initial_balance || 0);
                 found.closing_date = cardCutVal;
@@ -14482,6 +14601,8 @@ Ví dụ:
                     type: cardTypeVal,
                     limit: Number(cardLimitVal) || 0,
                     credit_limit: Number(cardLimitVal) || 0,
+                    limit_group: cardLimitGroupVal,
+                    limitGroup: cardLimitGroupVal,
                     initial_balance: cardInitialBalanceVal !== '' ? Number(cardInitialBalanceVal) : 0,
                     current_balance: cardBalanceVal !== '' ? Number(cardBalanceVal) : (cardInitialBalanceVal !== '' ? Number(cardInitialBalanceVal) : 0),
                     closing_date: cardCutVal,

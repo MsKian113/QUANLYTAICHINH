@@ -1455,12 +1455,18 @@
                 if (u.debt !== undefined) target.debt = Number(u.debt || 0);
                 if (u.preorder !== undefined) target.preorder = Number(u.preorder || 0);
                 if (u.credit_limit !== undefined) target.credit_limit = Number(u.credit_limit || 0);
+                if (u.limit_group !== undefined || u.limitGroup !== undefined) {
+                    const lg = String(u.limit_group !== undefined ? u.limit_group : u.limitGroup || '').trim();
+                    target.limit_group = lg;
+                    target.limitGroup = lg;
+                }
                 if (u.closing_date !== undefined) target.closing_date = u.closing_date;
                 if (u.due_date !== undefined) target.due_date = u.due_date;
                 if (u.settle_source !== undefined) target.settle_source = u.settle_source;
                 if (u.settle_source_id !== undefined) target.settle_source_id = u.settle_source_id;
                 if (u.settlementReminder !== undefined) target.settlementReminder = u.settlementReminder;
             } else {
+                const lgNew = String(u.limit_group !== undefined ? u.limit_group : (u.limitGroup || '')).trim();
                 window.t1_walletsData.push({
                     id: u.id,
                     name: u.name,
@@ -1472,6 +1478,8 @@
                     debt: Number(u.debt || 0),
                     preorder: Number(u.preorder || 0),
                     credit_limit: Number(u.credit_limit || 0),
+                    limit_group: lgNew,
+                    limitGroup: lgNew,
                     closing_date: u.closing_date || '',
                     due_date: u.due_date || '',
                     settle_source: u.settle_source || '',
