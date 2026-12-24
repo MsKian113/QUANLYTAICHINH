@@ -306,32 +306,11 @@
             </div>
           </div>
 
-          <div id="rec-stmt-month-row" class="flex items-center gap-2">
-            <label class="text-[11px] font-bold text-indigo-700 shrink-0 whitespace-nowrap">Kỳ sao kê:</label>
-            <div class="flex items-center gap-1.5 flex-1">
-              <select id="rec-stmt-month" class="flex-1 bg-indigo-50/70 border border-indigo-200 text-indigo-900 text-xs font-bold rounded-xl px-2.5 py-1.5 outline-none focus:border-indigo-400 cursor-pointer">
-                <option value="1">Tháng 1</option>
-                <option value="2">Tháng 2</option>
-                <option value="3">Tháng 3</option>
-                <option value="4">Tháng 4</option>
-                <option value="5">Tháng 5</option>
-                <option value="6">Tháng 6</option>
-                <option value="7">Tháng 7</option>
-                <option value="8">Tháng 8</option>
-                <option value="9">Tháng 9</option>
-                <option value="10">Tháng 10</option>
-                <option value="11">Tháng 11</option>
-                <option value="12">Tháng 12</option>
-              </select>
-              <select id="rec-stmt-year" class="w-24 bg-indigo-50/70 border border-indigo-200 text-indigo-900 text-xs font-bold rounded-xl px-2.5 py-1.5 outline-none focus:border-indigo-400 cursor-pointer">
-                <option value="2024">2024</option>
-                <option value="2025">2025</option>
-                <option value="2026">2026</option>
-                <option value="2027">2027</option>
-                <option value="2028">2028</option>
-                <option value="2029">2029</option>
-              </select>
-            </div>
+          <div id="rec-stmt-month-row" class="flex items-center justify-between gap-2 bg-slate-50/80 border border-slate-200 rounded-xl px-2.5 py-1.5">
+            <label class="text-[11px] font-bold text-slate-600 shrink-0 whitespace-nowrap">Kỳ sao kê:</label>
+            <div id="rec-stmt-pills" class="flex items-center gap-1.5 flex-wrap justify-end"></div>
+            <input type="hidden" id="rec-stmt-month" value="" />
+            <input type="hidden" id="rec-stmt-year" value="" />
           </div>
         </div>
 
@@ -12639,23 +12618,48 @@ Ví dụ:
         onReconcileWalletChange();
     }
 
+    function renderReconcileStatementPills() {
+        const pillsEl = document.getElementById('rec-stmt-pills');
+        const mEl = document.getElementById('rec-stmt-month');
+        const yEl = document.getElementById('rec-stmt-year');
+        if (!pillsEl || !mEl || !yEl) return;
+
+        const jstNow = new Date(Date.now() + 9 * 3600000);
+        const baseY = jstNow.getUTCFullYear();
+        const baseM = jstNow.getUTCMonth() + 1;
+        const selM = parseInt(mEl.value, 10) || baseM;
+        const selY = parseInt(yEl.value, 10) || baseY;
+
+        const offsets = [-1, 0, 1, 2];
+        pillsEl.innerHTML = offsets.map(off => {
+            const d = new Date(Date.UTC(baseY, baseM - 1 + off, 1));
+            const m = d.getUTCMonth() + 1;
+            const y = d.getUTCFullYear();
+            const isActive = (m === selM && y === selY);
+            return `<button type="button" onclick="selectReconcileStatementMonth(${m}, ${y})" class="px-2.5 py-1 rounded-xl text-xs transition cursor-pointer ${isActive ? 'bg-blue-600 text-white font-black shadow-xs' : 'bg-white text-slate-700 font-bold border border-slate-200 hover:bg-slate-100'}">Tháng ${m}</button>`;
+        }).join('');
+    }
+
+    function selectReconcileStatementMonth(m, y) {
+        const mEl = document.getElementById('rec-stmt-month');
+        const yEl = document.getElementById('rec-stmt-year');
+        if (mEl) { mEl.value = String(m); mEl.dataset.initialized = '1'; }
+        if (yEl) yEl.value = String(y);
+        renderReconcileStatementPills();
+    }
+    window.selectReconcileStatementMonth = selectReconcileStatementMonth;
+
     function initReconcileStatementMonth(forceToday = false) {
         const mEl = document.getElementById('rec-stmt-month');
         const yEl = document.getElementById('rec-stmt-year');
         if (!mEl || !yEl) return;
-        if (!forceToday && mEl.dataset.initialized === '1') return;
-        const jstNow = new Date(Date.now() + 9 * 3600000);
-        const curM = String(jstNow.getUTCMonth() + 1);
-        const curY = String(jstNow.getUTCFullYear());
-        if (!Array.from(yEl.options).some(o => o.value === curY)) {
-            const opt = document.createElement('option');
-            opt.value = curY;
-            opt.textContent = curY;
-            yEl.appendChild(opt);
+        if (forceToday || mEl.dataset.initialized !== '1') {
+            const jstNow = new Date(Date.now() + 9 * 3600000);
+            mEl.value = String(jstNow.getUTCMonth() + 1);
+            yEl.value = String(jstNow.getUTCFullYear());
+            mEl.dataset.initialized = '1';
         }
-        mEl.value = curM;
-        yEl.value = curY;
-        mEl.dataset.initialized = '1';
+        renderReconcileStatementPills();
     }
     window.initReconcileStatementMonth = initReconcileStatementMonth;
 
