@@ -17673,31 +17673,32 @@ Ví dụ:
             });
         }
 
-        // 2. CÁC GIAO DỊCH TRÊN SAO KÊ NGÂN HÀNG (HIỂN THỊ SAU)
+        // 2. CÁC GIAO DỊCH TRÊN SAO KÊ NGÂN HÀNG (GOM NHÓM CÙNG NGÀY + CÙNG SỐ TIỀN ĐỂ THAO TÁC 1 LẦN)
         if (missingInApp && missingInApp.length > 0) {
+            window.rec_expandedBankGroups = window.rec_expandedBankGroups || new Set();
             html += `<div class="text-[10px] font-black uppercase text-blue-800 tracking-wider pt-2 flex items-center gap-1"><span>🏦</span> <span>Sao Kê Ngân Hàng - Chưa có trên App (${missingInApp.length}):</span></div>`;
-            missingInApp.forEach((it, idx) => {
+
+            const renderSingleBankCard = (it, idx, collapseGroupKey = '') => {
                 const isProcessed = it.status === 'PROCESSED';
                 const isIgnored = it.status === 'IGNORED';
                 const safeNote = escapeHtml(it.note || 'Không có nội dung');
                 const isIncome = it.type === '+';
                 const amtClass = isIncome ? 'text-emerald-700' : 'text-rose-700';
                 const amtStr = (isIncome ? '+' : '-') + Math.abs(Number(it.amount) || 0).toLocaleString() + ' ¥';
-
-                // TÔ MÀU NỀN XANH DƯƠNG CHO NGÂN HÀNG:
                 const cardColor = isProcessed 
                     ? 'bg-slate-50 border-slate-200 text-slate-500 opacity-60' 
                     : (isIgnored 
                         ? 'bg-slate-100 border-slate-200 text-slate-500 opacity-50' 
                         : 'bg-blue-50/80 border-blue-300 text-blue-950');
 
-                html += `
+                return `
                 <div id="temp-row-${it.tempId}" class="p-2.5 rounded-xl border ${cardColor} space-y-1.5 transition">
                     <div class="flex items-center justify-between gap-1.5">
                         <div class="flex items-center gap-1.5 flex-wrap">
                             <span class="font-mono text-xs font-bold text-slate-600">${formatStatementDate(it.date)}</span>
                             <span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-blue-100 text-blue-800">Ngân Hàng</span>
                             ${!isProcessed && !isIgnored ? `<button onclick="openManualCombineModal(null, ${idx})" class="px-1.5 py-0.5 bg-white hover:bg-amber-50 text-amber-800 font-bold text-[9.5px] rounded-md border border-amber-300 shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-0.5" title="Ghép dòng sao kê này với 1 hoặc nhiều khoản trên App"><span>🔗</span><span>Ghép App</span></button><button onclick="openCrossWalletMatchModal(${idx})" class="px-1.5 py-0.5 bg-white hover:bg-violet-50 text-violet-800 font-bold text-[9.5px] rounded-md border border-violet-300 shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-0.5" title="Tìm đơn mua / giao dịch ở thẻ khác để chuyển hoặc tách sang thẻ này"><span>🔎</span><span>Tìm thẻ khác</span></button>` : ''}
+                            ${collapseGroupKey ? `<button onclick="toggleRecBankGroup('${collapseGroupKey.replace(/'/g, "\\'")}')" class="px-1.5 py-0.5 bg-white hover:bg-blue-100 text-blue-700 font-bold text-[9px] rounded-md border border-blue-200 cursor-pointer">▲ Gom lại</button>` : ''}
                         </div>
                         <span class="font-mono text-xs font-black ${amtClass} shrink-0">${amtStr}</span>
                     </div>
@@ -17726,6 +17727,65 @@ Ví dụ:
                         ${isProcessed ? '✅ Đã thêm vào Sổ cái (' + (it.targetModule || 'Sổ Cái') + ')' : '🚫 Đã bỏ qua'}
                     </div>`}
                 </div>`;
+            };
+
+            // Gom các dòng chưa xử lý có cùng Ngày + Loại (+/-) + Số tiền
+            const groupOrder = [];
+            const groupMap = {};
+            missingInApp.forEach((it, idx) => {
+                const isDone = (it.status === 'PROCESSED' || it.status === 'IGNORED');
+                const key = isDone
+                    ? `__SINGLE_${idx}`
+                    : `${formatStatementDate(it.date)}|${it.type === '+' ? '+' : '-'}|${Math.round(Math.abs(Number(it.amount) || 0))}`;
+                if (!groupMap[key]) {
+                    groupMap[key] = { key, items: [] };
+                    groupOrder.push(groupMap[key]);
+                }
+                groupMap[key].items.push({ it, idx });
+            });
+
+            groupOrder.forEach(grp => {
+                if (grp.items.length === 1) {
+                    html += renderSingleBankCard(grp.items[0].it, grp.items[0].idx, '');
+                } else if (window.rec_expandedBankGroups.has(grp.key)) {
+                    grp.items.forEach((entry, i) => {
+                        html += renderSingleBankCard(entry.it, entry.idx, i === 0 ? grp.key : '');
+                    });
+                } else {
+                    const first = grp.items[0].it;
+                    const count = grp.items.length;
+                    const unitAmt = Math.round(Math.abs(Number(first.amount) || 0));
+                    const totalAmt = unitAmt * count;
+                    const isIncome = first.type === '+';
+                    const amtClass = isIncome ? 'text-emerald-700' : 'text-rose-700';
+                    const idxArrStr = `[${grp.items.map(e => e.idx).join(',')}]`;
+                    const safeKey = grp.key.replace(/'/g, "\\'");
+                    const safeNote = escapeHtml(first.note || 'Không có nội dung');
+
+                    html += `
+                    <div class="p-2.5 rounded-xl border-2 border-blue-400 bg-blue-50/90 text-blue-950 space-y-1.5 shadow-2xs transition">
+                        <div class="flex items-center justify-between gap-1.5">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                <span class="font-mono text-xs font-bold text-slate-700">${formatStatementDate(first.date)}</span>
+                                <span class="text-[9.5px] font-black px-1.5 py-0.5 rounded-full bg-blue-600 text-white">📦 Gom ${count} khoản</span>
+                                <span class="text-[9.5px] font-mono font-bold text-slate-600">(× ${unitAmt.toLocaleString()} ¥)</span>
+                            </div>
+                            <span class="font-mono text-xs font-black ${amtClass} shrink-0">${isIncome ? '+' : '-'}${totalAmt.toLocaleString()} ¥</span>
+                        </div>
+                        <div class="text-xs font-bold break-words">${safeNote}</div>
+                        <div class="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-blue-200/80">
+                            <button onclick="openManualCombineModal(null, ${idxArrStr})" class="px-2 py-1 bg-white hover:bg-amber-50 text-amber-800 font-bold text-[10px] rounded-lg border border-amber-300 shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-1">
+                                <span>🔗</span><span>Ghép App cả ${count}</span>
+                            </button>
+                            <button onclick="openCrossWalletMatchModal(${idxArrStr})" class="px-2 py-1 bg-violet-600 hover:bg-violet-700 text-white font-bold text-[10px] rounded-lg shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-1">
+                                <span>🔎</span><span>Tìm thẻ khác (${count} khoản)</span>
+                            </button>
+                            <button onclick="toggleRecBankGroup('${safeKey}')" class="ml-auto px-2 py-1 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[10px] rounded-lg border border-slate-200 transition cursor-pointer">
+                                ▼ Tách xem (${count})
+                            </button>
+                        </div>
+                    </div>`;
+                }
             });
         }
 
@@ -17964,6 +18024,9 @@ Ví dụ:
         if (singleAppId) {
             window.rec_selectedMissingBankIds = new Set([String(singleAppId)]);
             window.rec_selectedCombineBankIndices.clear();
+        } else if (Array.isArray(singleBankIdx)) {
+            window.rec_selectedMissingBankIds = new Set();
+            window.rec_selectedCombineBankIndices = new Set(singleBankIdx.map(Number).filter(n => !isNaN(n)));
         } else if (singleBankIdx !== undefined && singleBankIdx !== null) {
             window.rec_selectedMissingBankIds = new Set();
             window.rec_selectedCombineBankIndices = new Set([Number(singleBankIdx)]);
@@ -17981,6 +18044,20 @@ Ví dụ:
         updateCombineSummary(appMissing, bankMissing);
         openModal('modal-manual-combine');
     }
+
+    function toggleRecBankGroup(groupKey) {
+        window.rec_expandedBankGroups = window.rec_expandedBankGroups || new Set();
+        if (window.rec_expandedBankGroups.has(groupKey)) {
+            window.rec_expandedBankGroups.delete(groupKey);
+        } else {
+            window.rec_expandedBankGroups.add(groupKey);
+        }
+        const res = window.rec_lastResult;
+        if (res) {
+            renderUnmatchedList(res.missingInApp || [], res.missingInBank || []);
+        }
+    }
+    window.toggleRecBankGroup = toggleRecBankGroup;
 
     function _mcMatchesQuery(q, dateVal, noteVal, amtVal, extraVal) {
         if (!q) return true;
@@ -18231,19 +18308,30 @@ Ví dụ:
         searchTimer: null
     };
 
-    function openCrossWalletMatchModal(bankIdx) {
+    function openCrossWalletMatchModal(bankIdxOrArray) {
         const list = (window.rec_lastResult && window.rec_lastResult.missingInApp) || window.rec_currentMissingAppItems || [];
-        const bankItem = list[bankIdx];
-        if (!bankItem) {
+        const indices = Array.isArray(bankIdxOrArray) ? bankIdxOrArray.map(Number) : [Number(bankIdxOrArray)];
+        const bankItems = indices.map(i => list[i]).filter(Boolean);
+        if (bankItems.length === 0) {
             showToast("⚠️ Không tìm thấy dòng sao kê để đối chiếu!", true);
             return;
         }
+        const firstItem = bankItems[0];
+        const combinedAmt = bankItems.reduce((s, b) => s + Math.round(Math.abs(Number(b.amount || 0))), 0);
+        const bankItem = bankItems.length > 1
+            ? {
+                ...firstItem,
+                amount: combinedAmt,
+                note: `${firstItem.note || 'Sao kê'} (Gom ${bankItems.length} khoản × ${Math.round(Math.abs(Number(firstItem.amount || 0))).toLocaleString()} ¥)`
+            }
+            : firstItem;
         const wInfo = getReconcileSelectedWallet();
         const targetWalletId = (window.rec_lastResult && window.rec_lastResult.walletId) || wInfo.walletId || '';
         const targetWalletName = (window.rec_lastResult && window.rec_lastResult.walletName) || wInfo.walletName || '';
 
-        window._cw_state.bankIdx = bankIdx;
+        window._cw_state.bankIdx = indices[0];
         window._cw_state.bankItem = bankItem;
+        window._cw_state.bankItems = bankItems;
         window._cw_state.targetWalletId = targetWalletId;
         window._cw_state.targetWalletName = targetWalletName;
         window._cw_state.candidates = [];
@@ -18490,7 +18578,8 @@ Ví dụ:
                         targetWalletName: st.targetWalletName,
                         splitAmount: moveAmt,
                         splitQty: moveQty,
-                        bankEntry: st.bankItem
+                        bankEntry: st.bankItem,
+                        bankEntries: Array.isArray(st.bankItems) && st.bankItems.length > 0 ? st.bankItems : [st.bankItem]
                     }]
                 })
             });
@@ -18506,8 +18595,8 @@ Ví dụ:
                     window.t1_statementCache = {};
                 }
                 if (window.rec_lastResult) {
-                    const targetB = st.bankItem;
-                    window.rec_lastResult.missingInApp = (window.rec_lastResult.missingInApp || []).filter(b => b !== targetB && (!targetB.sig || b.sig !== targetB.sig));
+                    const matchedSet = new Set(Array.isArray(st.bankItems) && st.bankItems.length > 0 ? st.bankItems : [st.bankItem]);
+                    window.rec_lastResult.missingInApp = (window.rec_lastResult.missingInApp || []).filter(b => !matchedSet.has(b));
                     if (!Array.isArray(window.rec_lastResult.matched)) window.rec_lastResult.matched = [];
                     if (res.matchedPair) window.rec_lastResult.matched.unshift(res.matchedPair);
                     window.rec_lastResult.summary = window.rec_lastResult.summary || {};

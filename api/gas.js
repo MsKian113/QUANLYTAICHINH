@@ -18633,17 +18633,20 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           `.catch(() => {});
         }
 
-        if (bankEntry) {
-          await recordReconciledRowsHelper(sql, targetW, targetW.name, [{
+        const bankEntriesList = Array.isArray(payload.bankEntries) && payload.bankEntries.length > 0
+          ? payload.bankEntries
+          : (bankEntry ? [bankEntry] : []);
+        if (bankEntriesList.length > 0) {
+          const recItems = bankEntriesList.map(be => ({
             matchType: mode === 'SPLIT' ? 'CROSS_WALLET_SPLIT' : 'CROSS_WALLET_MOVE',
             status: 'MATCHED',
             bank: {
-              date: String(bankEntry.date || ''),
-              ymd: normalizeDateToYMD(bankEntry.ymd || bankEntry.date),
-              amount: Math.round(Math.abs(Number(bankEntry.amount || matchedAppAmt))),
-              type: bankEntry.type === '+' ? '+' : '-',
-              note: String(bankEntry.note || ''),
-              sig: String(bankEntry.sig || '')
+              date: String(be.date || ''),
+              ymd: normalizeDateToYMD(be.ymd || be.date),
+              amount: Math.round(Math.abs(Number(be.amount || matchedAppAmt))),
+              type: be.type === '+' ? '+' : '-',
+              note: String(be.note || ''),
+              sig: String(be.sig || '')
             },
             app: {
               id: matchedAppId,
@@ -18652,22 +18655,29 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               note: matchedAppNote
             },
             notes: mode === 'SPLIT' ? `Tách đơn & chuyển về ${targetW.name}` : `Chuyển từ thẻ khác về ${targetW.name}`
-          }], 'XWAL_' + Date.now(), 'User');
+          }));
+          await recordReconciledRowsHelper(sql, targetW, targetW.name, recItems, 'XWAL_' + Date.now(), 'User');
         }
 
         const updatedWallets = await fetchActiveWalletsList(sql).catch(() => []);
+        const summaryBank = bankEntriesList.length > 1 ? {
+          date: String(bankEntriesList[0]?.date || ''),
+          amount: bankEntriesList.reduce((s, b) => s + Math.round(Math.abs(Number(b.amount || 0))), 0),
+          type: bankEntriesList[0]?.type === '+' ? '+' : '-',
+          note: `${bankEntriesList[0]?.note || 'Sao kê'} (Gom ${bankEntriesList.length} khoản)`
+        } : bankEntry;
         return res.status(200).json({
           success: true,
           mode,
           movedOrderId: matchedAppId,
           matchedPair: {
             matchType: mode === 'SPLIT' ? 'CROSS_WALLET_SPLIT' : 'CROSS_WALLET_MOVE',
-            bank: bankEntry,
+            bank: summaryBank,
             app: {
               id: matchedAppId,
               date: matchedAppDate,
               amount: matchedAppAmt,
-              type: bankEntry?.type || '-',
+              type: summaryBank?.type || '-',
               note: matchedAppNote,
               module: sourceModule === 'Purchase' ? 'Đơn Mua Hàng' : 'Thu Chi'
             }
