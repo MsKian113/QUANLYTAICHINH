@@ -5720,7 +5720,8 @@ async function fetchWalletHistoryHelper(sql, targetWallet, walletNameFallback = 
       else if (srcModule === 'System' && evType === 'BALANCE_ADJUSTMENT') modDisplay = 'Điều Chỉnh Số Dư';
 
       const fmtDate = formatYMDToDDMMYYYY(r.transaction_date);
-      const stmtDate = formatYMDToDDMMYYYY(r.statement_date) || fmtDate;
+      const isCardSettleRow = isCredit && (evType === 'CARD_SETTLE' || evType === 'CARD_PAYMENT');
+      const stmtDate = isCardSettleRow ? fmtDate : (formatYMDToDDMMYYYY(r.statement_date) || fmtDate);
       const isPre = String(r.status || '').toUpperCase() === 'PENDING' || String(r.effect_type || '').toUpperCase() === 'PREORDER_HOLD' || (evType === 'PREORDER_HOLD' && String(r.status || '').toUpperCase() !== 'POSTED');
       let noteText = r.note || `[${modDisplay}] Giao dịch`;
       if (srcModule === 'Purchase') {
@@ -5740,13 +5741,13 @@ async function fetchWalletHistoryHelper(sql, targetWallet, walletNameFallback = 
       }
 
       const txYmd = isCredit
-        ? normalizeDateToYMD(r.statement_date || r.transaction_date)
+        ? normalizeDateToYMD(isCardSettleRow ? r.transaction_date : (r.statement_date || r.transaction_date))
         : normalizeDateToYMD(r.transaction_date);
       const isAfterCp = !cpRef && (!latestCpYmd || !txYmd || (hasStampedCpRef ? txYmd >= latestCpYmd : txYmd > latestCpYmd));
       history.push({
         id: r.id || ('LEDG_' + i),
         date: fmtDate,
-        ymd: normalizeDateToYMD(r.statement_date || r.transaction_date),
+        ymd: normalizeDateToYMD(isCardSettleRow ? r.transaction_date : (r.statement_date || r.transaction_date)),
         useDate: fmtDate,
         statementDate: stmtDate,
         _ts: parseRecTs(r.transaction_date),
@@ -16010,7 +16011,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         });
         await upsertWalletLedgerEntry(sql, {
           date,
-          statementDate: payload.statementDate || (cardW ? (getCardDefaultPaymentStatementMonth(date, cardW.closing_date) + '-01') : ''),
+          statementDate: payload.statementDate || (date ? (String(date).slice(0, 7) + '-01') : ''),
           walletId: cardW ? String(cardW.id) : creditCardId,
           walletName: creditCard,
           eventType: 'CARD_SETTLE',
