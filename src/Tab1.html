@@ -8358,6 +8358,11 @@ Ví dụ:
                 const safeName = String(t1_activeWalletForStatement.name || '').replace(/'/g, "\\'");
                 const safeId = String(t1_activeWalletForStatement.id || '').replace(/'/g, "\\'");
                 const splitJson = JSON.stringify({ familyAmt: familyExpense, businessAmt: businessExpense }).replace(/"/g, '&quot;');
+                const ledgerDebt = t1_activeWalletForStatement.ledger_debt;
+                const hasLedgerDiff = (ledgerDebt !== undefined && ledgerDebt !== null && Math.abs(metrics.debt - Number(ledgerDebt)) >= 1);
+                const ledgerSyncBadge = hasLedgerDiff
+                    ? `<button type="button" onclick="t1_quickCheckpointCurrentWallet('', ${Number(ledgerDebt)})" class="text-[9.5px] text-amber-800 bg-amber-50 hover:bg-amber-100 px-1.5 py-0.5 rounded-full border border-amber-300 font-bold cursor-pointer inline-flex items-center gap-0.5 transition shadow-2xs" title="Tổng nợ thẻ trên hệ thống (${metrics.debt.toLocaleString()} ¥) đang lệch so với Sổ lũy kế (${Number(ledgerDebt).toLocaleString()} ¥). Bấm để đồng bộ ngay!">⚠️ Sổ: <b>${Number(ledgerDebt).toLocaleString()} ¥</b> 🔒</button>`
+                    : '';
                 if (selectedMonth !== 'ALL') {
                     balanceEl.innerHTML = `
                         <div class="flex items-center justify-between w-full gap-2">
@@ -8367,6 +8372,7 @@ Ví dụ:
                                     : `<span class="whitespace-nowrap">Nợ kỳ Th.${selectedMonth}: <b class="text-rose-600 font-bold">${cycleExpense.toLocaleString()} ¥</b></span>`
                                 }
                                 <span class="text-slate-400 text-[10px] font-normal">(Tổng nợ thẻ: ${metrics.debt.toLocaleString()} ¥)</span>
+                                ${ledgerSyncBadge}
                                 <span class="text-slate-300">|</span>
                                 <span class="whitespace-nowrap">Pre: <b class="text-amber-600 font-bold">${totalPreAmt.toLocaleString()} ¥</b></span>
                             </div>
@@ -8388,6 +8394,7 @@ Ví dụ:
                         <div class="flex items-center justify-between w-full gap-2">
                             <div class="flex items-center gap-1.5 flex-wrap">
                                 <span class="whitespace-nowrap">Tổng Nợ: <b class="text-rose-600 font-bold">${metrics.debt.toLocaleString()} ¥</b></span>
+                                ${ledgerSyncBadge}
                                 <span class="text-slate-300">|</span>
                                 <span class="whitespace-nowrap">Pre: <b class="text-amber-600 font-bold">${totalPreAmt.toLocaleString()} ¥</b></span>
                             </div>

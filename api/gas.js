@@ -16069,13 +16069,14 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         const newBal = Number(payload.newBalance ?? payload.actualBalance ?? payload.currentBalance ?? payload.balance ?? payload.current_balance ?? 0);
         const w = (wId || wName) ? await findWalletByOrderName(sql, { walletId: wId, walletName: wName }) : null;
         if (w) {
-          const oldBal = Number(w.current_balance || 0);
-          const delta = Math.round((newBal - oldBal) * 100) / 100;
           const isCreditAdj = String(w.type || '').toUpperCase() === 'CREDIT';
+          const oldVal = isCreditAdj ? Number(w.debt || 0) : Number(w.current_balance || 0);
+          const targetVal = isCreditAdj ? Math.max(0, newBal) : newBal;
+          const delta = Math.round((targetVal - oldVal) * 100) / 100;
           if (isCreditAdj) {
             const limit = Number(w.credit_limit || 0);
             const pre = Number(w.preorder || 0);
-            const newDebt = Math.max(0, newBal);
+            const newDebt = targetVal;
             const newAvailable = limit > 0 ? Math.max(0, limit - newDebt - pre) : 0;
             await sql`UPDATE wallets SET debt = ${newDebt}, current_balance = ${newAvailable} WHERE id = ${w.id}`;
           } else {
@@ -16089,11 +16090,11 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               eventType: 'BALANCE_ADJUSTMENT',
               effectType: isCreditAdj ? 'CARD_DEBT' : 'CASH',
               amount: Math.abs(delta),
-              balanceAfter: newBal,
+              balanceAfter: targetVal,
               note: String(payload.note || 'Chốt số dư chênh lệch').trim(),
               orderId: 'ADJ_' + Date.now(),
               status: 'POSTED',
-              direction: isCreditAdj ? (delta > 0 ? 'DECREASE' : 'INCREASE') : (delta > 0 ? 'IN' : 'OUT'),
+              direction: isCreditAdj ? (delta > 0 ? 'INCREASE' : 'DECREASE') : (delta > 0 ? 'IN' : 'OUT'),
               sourceModule: 'System'
             });
           }
