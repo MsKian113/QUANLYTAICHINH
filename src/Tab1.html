@@ -5764,6 +5764,16 @@ Ví dụ:
                         ? `<span class="text-[8.5px] font-bold bg-violet-50 text-violet-700 border border-violet-200 px-1.5 py-0.2 rounded-full shrink-0" title="Nhóm hạn mức chung: ${metrics.limitGroup.replace(/"/g, '&quot;')} (${metrics.groupCardsCount} thẻ) · Tổng đã dùng nhóm: ${(metrics.groupDebt + metrics.groupPreorder).toLocaleString()} ¥ / ${limit.toLocaleString()} ¥">🔗 ${metrics.limitGroup.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</span>`
                         : '';
 
+                    const curJstNow = new Date(Date.now() + 9 * 3600 * 1000);
+                    const curYmStr = String(w.current_month_ym || curJstNow.toISOString().slice(0, 7));
+                    const curMonthNum = parseInt(curYmStr.split('-')[1], 10) || (curJstNow.getUTCMonth() + 1);
+                    const monthDebt = (w.current_month_debt !== undefined && w.current_month_debt !== null)
+                        ? Math.max(0, Math.round(Number(w.current_month_debt || 0)))
+                        : (() => {
+                            const cy = w.debtBreakdown && w.debtBreakdown.byCycle && w.debtBreakdown.byCycle[curYmStr];
+                            return cy ? Math.round(Number(cy.familyAmt || 0) + Number(cy.businessAmt || 0)) : debt;
+                        })();
+
                     creditHTML += `
                     <div class="bg-white border ${(rem && rem.isUrgent) ? 'border-rose-300 ring-1 ring-rose-200 bg-rose-50/15' : 'border-slate-200/90'} rounded-xl p-2 px-2.5 shadow-sm hover:border-blue-400 transition cursor-pointer relative space-y-1 mb-1.5" onclick="openStatement('${safeName}', 'CREDIT', null, '${safeId}')">
                         <div class="flex justify-between items-center">
@@ -5777,11 +5787,11 @@ Ví dụ:
                                     ⚖️ Đối soát
                                 </button>
                                 ${(rem && rem.isUrgent) ? `
-                                <button onclick="event.stopPropagation(); openSettleModal('${safeName}', ${rem.dueDebt || debt}, '${safeId}')" title="Thanh toán tất toán ngay" class="text-[9.5px] bg-rose-600 hover:bg-rose-700 active:scale-95 text-white px-2 py-0.5 rounded-md font-black transition cursor-pointer flex items-center gap-0.5 shadow-xs animate-pulse">
+                                <button onclick="event.stopPropagation(); openSettleModal('${safeName}', ${rem.dueDebt || monthDebt || debt}, '${safeId}')" title="Thanh toán tất toán ngay" class="text-[9.5px] bg-rose-600 hover:bg-rose-700 active:scale-95 text-white px-2 py-0.5 rounded-md font-black transition cursor-pointer flex items-center gap-0.5 shadow-xs animate-pulse">
                                     💰 Tất toán
                                 </button>
                                 ` : `
-                                <button onclick="event.stopPropagation(); openSettleModal('${safeName}', ${debt}, '${safeId}')" title="Thanh toán tất toán" class="text-[9px] bg-blue-50 hover:bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded border border-blue-200 font-bold transition cursor-pointer flex items-center gap-0.5">
+                                <button onclick="event.stopPropagation(); openSettleModal('${safeName}', ${monthDebt || debt}, '${safeId}')" title="Thanh toán tất toán" class="text-[9px] bg-blue-50 hover:bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded border border-blue-200 font-bold transition cursor-pointer flex items-center gap-0.5">
                                     💰 Tất toán
                                 </button>
                                 `}
@@ -5790,7 +5800,7 @@ Ví dụ:
                         
                         <div class="flex justify-between items-center text-[9px] pt-1 border-t border-slate-100 gap-1 overflow-x-auto no-scrollbar whitespace-nowrap">
                             <div class="flex items-center gap-1.5 shrink-0">
-                                <span>Nợ: <b class="text-rose-600 font-bold">${debt.toLocaleString()} ¥</b></span>
+                                <span title="Nợ sao kê kỳ tháng ${curMonthNum}/${curYmStr.slice(0, 4)}">Nợ T${curMonthNum}: <b class="text-rose-600 font-bold">${monthDebt.toLocaleString()} ¥</b></span>
                                 <span class="text-slate-300">|</span>
                                 <span>Pre-order: <b class="text-amber-600 font-bold">${preorder.toLocaleString()} ¥</b></span>
                                 <span class="text-slate-300">|</span>
@@ -5801,8 +5811,11 @@ Ví dụ:
                             </div>
                         </div>
 
-                        <div class="w-full bg-slate-100 rounded-full h-1 mt-0.5 overflow-hidden">
-                            <div class="bg-rose-500 h-1 rounded-full" style="width: ${percent}%"></div>
+                        <div class="flex items-center gap-2 mt-0.5">
+                            <div class="flex-1 bg-slate-100 rounded-full h-1 overflow-hidden">
+                                <div class="bg-rose-500 h-1 rounded-full" style="width: ${percent}%"></div>
+                            </div>
+                            <span class="text-[8.5px] font-semibold text-slate-500 shrink-0 whitespace-nowrap" title="Tổng dư nợ tích lũy tất cả các kỳ">Tổng nợ: <b class="text-slate-700 font-mono">${debt.toLocaleString()} ¥</b></span>
                         </div>
                     </div>`;
                 });

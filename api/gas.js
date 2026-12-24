@@ -5545,11 +5545,48 @@ function parseBankStatementRawFallback(rawText) {
 async function attachWalletCheckpointMetaHelper(sql, walletList, prefetchedMeta = null) {
   if (!Array.isArray(walletList) || walletList.length === 0) return walletList;
   try {
-    const [cpRows, recRows] = prefetchedMeta
-      ? [prefetchedMeta.cpRows || [], prefetchedMeta.recRows || []]
+    const jstNow = new Date(Date.now() + 9 * 3600 * 1000);
+    const curYm = jstNow.toISOString().slice(0, 7);
+    const curYmPrefix = curYm + '%';
+
+    const [cpRows, recRows, curMonthRows] = prefetchedMeta
+      ? [
+          prefetchedMeta.cpRows || [],
+          prefetchedMeta.recRows || [],
+          prefetchedMeta.curMonthRows || await sql`
+            SELECT wallet_id, wallet_name,
+              SUM(CASE
+                WHEN UPPER(COALESCE(event_type, '')) IN ('CARD_SETTLE', 'CARD_PAYMENT', 'REFUND', 'CASHBACK')
+                  OR UPPER(COALESCE(direction, '')) IN ('DECREASE', 'IN')
+                THEN -ABS(COALESCE(amount, 0))
+                ELSE ABS(COALESCE(amount, 0))
+              END) AS net_amt
+            FROM wallet_ledger
+            WHERE COALESCE(NULLIF(TRIM(statement_date), ''), date) LIKE ${curYmPrefix}
+              AND UPPER(COALESCE(status, '')) NOT IN ('CANCELLED', 'VOID', 'REVERSED', 'DELETED', 'PENDING', 'PRE_ORDER', 'PREORDER', 'CHO_TRU_THE')
+              AND UPPER(COALESCE(event_type, '')) NOT IN ('PREORDER_HOLD', 'RECONCILE_ADJUST', 'BALANCE_ADJUST')
+              AND UPPER(COALESCE(effect_type, '')) <> 'PREORDER_HOLD'
+            GROUP BY wallet_id, wallet_name
+          `.catch(() => [])
+        ]
       : await Promise.all([
           sql`SELECT id, wallet_id, wallet_name, checkpoint_date, checkpoint_balance FROM wallet_checkpoints ORDER BY id DESC`.catch(() => []),
-          sql`SELECT wallet_id, wallet_name, MAX(COALESCE(NULLIF(TRIM(bank_date), ''), reconciled_at::text)) as last_rec_date FROM bank_reconciliations GROUP BY wallet_id, wallet_name`.catch(() => [])
+          sql`SELECT wallet_id, wallet_name, MAX(COALESCE(NULLIF(TRIM(bank_date), ''), reconciled_at::text)) as last_rec_date FROM bank_reconciliations GROUP BY wallet_id, wallet_name`.catch(() => []),
+          sql`
+            SELECT wallet_id, wallet_name,
+              SUM(CASE
+                WHEN UPPER(COALESCE(event_type, '')) IN ('CARD_SETTLE', 'CARD_PAYMENT', 'REFUND', 'CASHBACK')
+                  OR UPPER(COALESCE(direction, '')) IN ('DECREASE', 'IN')
+                THEN -ABS(COALESCE(amount, 0))
+                ELSE ABS(COALESCE(amount, 0))
+              END) AS net_amt
+            FROM wallet_ledger
+            WHERE COALESCE(NULLIF(TRIM(statement_date), ''), date) LIKE ${curYmPrefix}
+              AND UPPER(COALESCE(status, '')) NOT IN ('CANCELLED', 'VOID', 'REVERSED', 'DELETED', 'PENDING', 'PRE_ORDER', 'PREORDER', 'CHO_TRU_THE')
+              AND UPPER(COALESCE(event_type, '')) NOT IN ('PREORDER_HOLD', 'RECONCILE_ADJUST', 'BALANCE_ADJUST')
+              AND UPPER(COALESCE(effect_type, '')) <> 'PREORDER_HOLD'
+            GROUP BY wallet_id, wallet_name
+          `.catch(() => [])
         ]);
     const cpById = new Map();
     const cpByName = new Map();
@@ -5568,16 +5605,29 @@ async function attachWalletCheckpointMetaHelper(sql, walletList, prefetchedMeta 
       if (wid && dt && !recById.has(wid)) recById.set(wid, dt);
       if (wname && dt && !recByName.has(wname)) recByName.set(wname, dt);
     }
+    const cmById = new Map();
+    const cmByName = new Map();
+    for (const row of (curMonthRows || [])) {
+      const wid = String(row.wallet_id || '').trim().toLowerCase();
+      const wname = String(row.wallet_name || '').trim().toLowerCase();
+      const net = Math.round(Number(row.net_amt || 0));
+      if (wid) cmById.set(wid, (cmById.get(wid) || 0) + net);
+      if (wname) cmByName.set(wname, (cmByName.get(wname) || 0) + net);
+    }
     return walletList.map(w => {
       const wid = String(w.id || '').trim().toLowerCase();
       const wname = String(w.name || '').trim().toLowerCase();
       const cp = (wid && cpById.get(wid)) || (wname && cpByName.get(wname)) || null;
       const recDt = (wid && recById.get(wid)) || (wname && recByName.get(wname)) || '';
+      const rawCm = (wid && cmById.has(wid)) ? cmById.get(wid) : ((wname && cmByName.has(wname)) ? cmByName.get(wname) : 0);
+      const curMonthDebt = Math.max(0, Math.round(Number(rawCm || 0)));
       return {
         ...w,
         checkpoint_date: cp ? (formatYMDToDDMMYYYY(cp.checkpoint_date) || String(cp.checkpoint_date || '')) : (w.checkpoint_date || ''),
         checkpoint_balance: cp ? Number(cp.checkpoint_balance || 0) : (w.checkpoint_balance ?? null),
-        last_reconciled_date: recDt || (w.last_reconciled_date || '')
+        last_reconciled_date: recDt || (w.last_reconciled_date || ''),
+        current_month_debt: curMonthDebt,
+        current_month_ym: curYm
       };
     });
   } catch (e) {
