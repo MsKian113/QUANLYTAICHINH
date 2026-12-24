@@ -6152,6 +6152,7 @@ async function ensureRecurringDebtsSchema(sql, dbKey) {
   if (_recurringSchemaEnsuredDbs.has(key)) return;
   try {
     await Promise.all([
+      sql`ALTER TABLE wallets ADD COLUMN IF NOT EXISTS limit_group TEXT DEFAULT ''`.catch(() => {}),
       sql`ALTER TABLE debts ADD COLUMN IF NOT EXISTS recurring_id TEXT DEFAULT ''`.catch(() => {}),
       sql`ALTER TABLE debts ADD COLUMN IF NOT EXISTS recurring_period TEXT DEFAULT ''`.catch(() => {}),
       sql`CREATE TABLE IF NOT EXISTS recurring_debts (
