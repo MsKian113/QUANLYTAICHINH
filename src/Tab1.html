@@ -1457,7 +1457,7 @@ Ví dụ:
             <div class="relative flex-1">
                 <input type="text" id="credit-st-search" oninput="filterStatementTransactions('credit')" placeholder="🔍 Tìm nội dung, tiền..." class="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-[11px] font-medium text-slate-700 outline-none focus:border-rose-500 focus:bg-white transition" />
             </div>
-            <select id="credit-st-month" onchange="filterStatementTransactions('credit')" class="bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-bold rounded-lg px-2 py-1 outline-none cursor-pointer focus:border-rose-500">
+            <select id="credit-st-month" onchange="window.t1_creditCycleAutoPickPending=false; filterStatementTransactions('credit')" class="bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-bold rounded-lg px-2 py-1 outline-none cursor-pointer focus:border-rose-500">
                 <option value="ALL">Cả năm</option>
                 <option value="1">Tháng 1</option>
                 <option value="2">Tháng 2</option>
@@ -1472,7 +1472,7 @@ Ví dụ:
                 <option value="11">Tháng 11</option>
                 <option value="12">Tháng 12</option>
             </select>
-            <select id="credit-st-year" onchange="filterStatementTransactions('credit')" class="bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-bold rounded-lg px-2 py-1 outline-none cursor-pointer focus:border-rose-500">
+            <select id="credit-st-year" onchange="window.t1_creditCycleAutoPickPending=false; filterStatementTransactions('credit')" class="bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-bold rounded-lg px-2 py-1 outline-none cursor-pointer focus:border-rose-500">
                 <option value="ALL">Tất cả</option>
                 <option value="2024">2024</option>
                 <option value="2025">2025</option>
@@ -7374,6 +7374,7 @@ Ví dụ:
             defaultYear = String(nowY);
         }
 
+        window.t1_creditCycleAutoPickPending = (isCredit && (targetMonth === null || targetMonth === undefined));
         if (monthEl) monthEl.value = defaultMonth;
         if (yearEl) yearEl.value = defaultYear;
         if (searchEl) searchEl.value = '';
@@ -8123,11 +8124,56 @@ Ví dụ:
 
         if (!containerEl) return;
 
-        const selectedMonth = monthEl ? monthEl.value : 'ALL';
-        const selectedYear = yearEl ? yearEl.value : 'ALL';
+        let selectedMonth = monthEl ? monthEl.value : 'ALL';
+        let selectedYear = yearEl ? yearEl.value : 'ALL';
         const query = searchEl ? searchEl.value.trim().toLowerCase() : '';
 
         const fullList = window.t1_activeStatementFullList || [];
+
+        // Nếu vừa mở thẻ tín dụng và kỳ mặc định đã tất toán xong (hoặc trống) nhưng vẫn có kỳ khác còn nợ -> tự động nhảy sang kỳ còn nợ sớm nhất
+        if (isCredit && window.t1_creditCycleAutoPickPending && !query && fullList.length > 0 && selectedMonth !== 'ALL' && selectedYear !== 'ALL') {
+            const selMNum = parseInt(selectedMonth, 10);
+            const selYNum = parseInt(selectedYear, 10);
+            if (!isNaN(selMNum) && !isNaN(selYNum)) {
+                const cycleMap = {};
+                fullList.forEach(item => {
+                    if (item.isPreorder) return;
+                    const dtStr = item.statementDate || item.date || item.rawDate;
+                    const dp = parseTxDateParts(dtStr);
+                    if (!dp || dp.month === null || dp.year === null) return;
+                    const k = dp.year * 12 + dp.month;
+                    if (!cycleMap[k]) cycleMap[k] = { year: dp.year, month: dp.month, key: k, charges: 0, payments: 0 };
+                    const amt = Number(item.amount || 0);
+                    if (item.type === '+') cycleMap[k].payments += amt;
+                    else cycleMap[k].charges += amt;
+                });
+                const curKey = selYNum * 12 + selMNum;
+                const curCycle = cycleMap[curKey];
+                const curUnpaid = curCycle ? Math.max(0, curCycle.charges - curCycle.payments) : 0;
+                if (curUnpaid === 0) {
+                    const unpaidCycles = Object.values(cycleMap)
+                        .filter(c => (c.charges - c.payments) > 0)
+                        .sort((a, b) => a.key - b.key);
+                    if (unpaidCycles.length > 0) {
+                        const targetCycle = unpaidCycles.find(c => c.key > curKey) || unpaidCycles[0];
+                        if (targetCycle) {
+                            selectedMonth = String(targetCycle.month);
+                            selectedYear = String(targetCycle.year);
+                            if (monthEl) monthEl.value = selectedMonth;
+                            if (yearEl) {
+                                if (!Array.from(yearEl.options).some(o => o.value === selectedYear)) {
+                                    const opt = document.createElement('option');
+                                    opt.value = selectedYear;
+                                    opt.textContent = selectedYear;
+                                    yearEl.appendChild(opt);
+                                }
+                                yearEl.value = selectedYear;
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         const matchesQuery = (item) => {
             if (!query) return true;
@@ -8273,7 +8319,8 @@ Ví dụ:
                         <span class="flex items-center gap-1 flex-wrap justify-end">
                             <span class="bg-pink-50 text-pink-700 border border-pink-200 px-1.5 py-0.2 rounded text-[9px] font-bold">🏠 Gia đình: -${familyExpense.toLocaleString()} ¥</span>
                             <span class="bg-teal-50 text-teal-700 border border-teal-200 px-1.5 py-0.2 rounded text-[9px] font-bold">📦 Mua hàng: -${businessExpense.toLocaleString()} ¥</span>
-                            <span>Tổng: <strong class="text-rose-600">-${totalExpense.toLocaleString()} ¥</strong></span>
+                            ${totalIncome > 0 ? `<span class="bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.2 rounded text-[9px] font-bold">✅ Đã trả: +${totalIncome.toLocaleString()} ¥</span>` : ''}
+                            <span>${isCycleSettled ? '<strong class="text-emerald-700">Còn nợ: 0 ¥</strong>' : `Tổng: <strong class="text-rose-600">-${totalExpense.toLocaleString()} ¥</strong>`}</span>
                         </span>
                     `;
                 }
