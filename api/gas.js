@@ -6166,31 +6166,31 @@ async function syncReconciledCreditStatementDate(sql, targetWallet, rawAppIds, s
     sql`
       UPDATE wallet_ledger
       SET statement_date = ${stmtIso}
-      WHERE (id = ANY(${ids}) OR order_id = ANY(${ids}))
+      WHERE (CAST(id AS TEXT) = ANY(${ids}) OR CAST(COALESCE(order_id, '') AS TEXT) = ANY(${ids}))
         AND UPPER(COALESCE(event_type, '')) NOT IN ('CARD_SETTLE', 'CARD_PAYMENT')
         AND (
           (${wIdLow !== ''} AND LOWER(TRIM(COALESCE(wallet_id, ''))) = ${wIdLow})
           OR (${wNameLow !== ''} AND LOWER(TRIM(COALESCE(wallet_name, ''))) = ${wNameLow})
         )
-    `.catch(() => {}),
+    `.catch(e => console.error('syncReconciledCreditStatementDate wallet_ledger err:', e)),
     sql`
       UPDATE business_orders
       SET statement_date = ${stmtIso}
-      WHERE id = ANY(${ids})
+      WHERE CAST(id AS TEXT) = ANY(${ids})
         AND (
           (${wIdLow !== ''} AND LOWER(TRIM(COALESCE(wallet_id, ''))) = ${wIdLow})
           OR (${wNameLow !== ''} AND LOWER(TRIM(COALESCE(wallet_name, ''))) = ${wNameLow})
         )
-    `.catch(() => {}),
+    `.catch(e => console.error('syncReconciledCreditStatementDate business_orders err:', e)),
     sql`
       UPDATE family_transactions
       SET statement_date = ${stmtIso}
-      WHERE id = ANY(${ids})
+      WHERE CAST(id AS TEXT) = ANY(${ids})
         AND (
           (${wIdLow !== ''} AND LOWER(TRIM(COALESCE(wallet_id, ''))) = ${wIdLow})
           OR (${wNameLow !== ''} AND LOWER(TRIM(COALESCE(wallet_name, ''))) = ${wNameLow})
         )
-    `.catch(() => {})
+    `.catch(e => console.error('syncReconciledCreditStatementDate family_transactions err:', e))
   ]);
   return ids.length;
 }
@@ -18208,7 +18208,13 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         const savedCount = await recordReconciledRowsHelper(sql, w, wName, matched, batchId, String(payload.reconciledBy || 'User'));
         const confirmStmtDate = payload.statementDate || payload.statement_date || '';
         if (confirmStmtDate && w && String(w.type || '').toUpperCase() === 'CREDIT') {
-          const cIds = matched.map(m => m?.app?.id || m?.app?.sourceId || '').filter(Boolean);
+          const alreadyArr = Array.isArray(payload.alreadyReconciled) ? payload.alreadyReconciled : [];
+          const cIds = [
+            ...matched.map(m => m?.app?.id || m?.app?.sourceId || ''),
+            ...alreadyArr
+              .filter(m => m?.matchReason !== 'BEFORE_CHECKPOINT' && m?.matchType !== 'PRE_CHECKPOINT' && m?.matchType !== 'AUTO_OFFSET')
+              .map(m => m?._prevAppTxId || m?.app?.id || m?.app?.sourceId || '')
+          ].filter(Boolean);
           if (cIds.length > 0) await syncReconciledCreditStatementDate(sql, w, cIds, confirmStmtDate).catch(() => {});
         }
         const updatedWallets = await fetchActiveWalletsList(sql);

@@ -14884,6 +14884,11 @@ Ví dụ:
                     }
 
                     if (cRes && cRes.success) {
+                        if (window.t1_statementCache) window.t1_statementCache = {};
+                        try {
+                            Object.keys(localStorage).forEach(k => { if (k.startsWith('T1_STMT_V35_')) localStorage.removeItem(k); });
+                            Object.keys(sessionStorage).forEach(k => { if (k.startsWith('T1_STMT_V35_')) sessionStorage.removeItem(k); });
+                        } catch (_) {}
                         showToast(`🎉 Đã chốt đối soát ${batchId} thành công cho ví ${walletName} (${cRes.addedCount || recMatched.length} giao dịch)! Các đợt sau sẽ tự động bỏ qua các món này.`);
 
                         const wList = cRes.wallets || cRes.updatedWallets;
@@ -14921,7 +14926,9 @@ Ví dụ:
                     walletId: walletId,
                     walletName: walletName,
                     batchId: batchId,
+                    statementDate: (typeof getReconcileSelectedStatementDate === 'function') ? getReconcileSelectedStatementDate() : '',
                     matched: recMatched,
+                    alreadyReconciled: (res && Array.isArray(res.alreadyReconciled)) ? res.alreadyReconciled : [],
                     reconciledBy: "User"
                 });
         } else {
