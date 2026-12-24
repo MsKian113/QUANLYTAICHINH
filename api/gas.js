@@ -18378,6 +18378,14 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         const targetWId = String(payload.targetWalletId || payload.walletId || '').trim();
         const targetWName = String(payload.targetWalletName || payload.walletName || '').trim();
         const targetAmt = Math.round(Math.abs(Number(payload.amount || 0)));
+        const targetYmd = normalizeDateToYMD(payload.date || '');
+        const targetDateMs = targetYmd ? Date.parse(`${targetYmd}T00:00:00Z`) : NaN;
+        const calcDateDiffDays = (ymd) => {
+          if (!Number.isFinite(targetDateMs) || !ymd) return 999999;
+          const ms = Date.parse(`${ymd}T00:00:00Z`);
+          if (!Number.isFinite(ms)) return 999999;
+          return Math.round(Math.abs(ms - targetDateMs) / 86400000);
+        };
         const q = String(payload.query || '').trim().toLowerCase();
         const qDigits = q.replace(/[,.\s¥￥]/g, '');
         const onlyUnknown = payload.onlyUnknown !== false;
@@ -18423,10 +18431,12 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           if (cleanN && wById.has(cleanN)) return wById.get(cleanN).name;
           return cleanN || cleanId || 'Không rõ ví';
         };
-        const isUnknownWalletName = (name) => /chưa rõ|chua ro|chưa xác định|chua xac dinh|không rõ|khong ro|tạm|tam/i.test(String(name || ''));
+        const isUnknownWalletName = (name) => /chưa rõ|chua ro|chưa xác định|chua xac dinh|tạm|tam/i.test(String(name || ''));
+        const hasWalletSource = (wId, wName) => Boolean(String(wId || '').trim() || String(wName || '').trim());
 
         const results = [];
         for (const o of (poRows || [])) {
+          if (!hasWalletSource(o.wallet_id, o.wallet_name)) continue;
           const wNameRes = resolveWName(o.wallet_id, o.wallet_name);
           if (isSameTarget(o.wallet_id, wNameRes)) continue;
           const isTempWallet = isUnknownWalletName(wNameRes);
@@ -18436,6 +18446,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           const unitPrice = Math.round(Number(o.unit_price || 0)) || (qty > 0 ? Math.round(totalAmt / qty) : totalAmt);
           const rem = Math.max(0, Number(o.inventory_remaining !== undefined && o.inventory_remaining !== null ? o.inventory_remaining : qty));
           const dateFmt = formatYMDToDDMMYYYY(o.date);
+          const ymd = normalizeDateToYMD(o.date);
+          const dateDiffDays = calcDateDiffDays(ymd);
 
           if (q) {
             const hay = `${o.product_name || ''} ${o.note || ''} ${o.shop || ''} ${o.account || ''} ${wNameRes} ${dateFmt} ${o.date || ''} ${totalAmt} ${unitPrice}`.toLowerCase();
@@ -18458,7 +18470,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
             id: String(o.id),
             sourceModule: 'Purchase',
             date: dateFmt,
-            ymd: normalizeDateToYMD(o.date),
+            ymd,
+            dateDiffDays,
             title: String(o.product_name || 'Đơn mua hàng'),
             quantity: qty,
             unitPrice,
@@ -18478,12 +18491,15 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         }
 
         for (const f of (famRows || [])) {
+          if (!hasWalletSource(f.wallet_id, f.wallet_name)) continue;
           const wNameRes = resolveWName(f.wallet_id, f.wallet_name);
           if (isSameTarget(f.wallet_id, wNameRes)) continue;
           const isTempWallet = isUnknownWalletName(wNameRes);
           if (onlyUnknown && !isTempWallet) continue;
           const amt = Math.round(Math.abs(Number(f.amount || 0)));
           const dateFmt = formatYMDToDDMMYYYY(f.date);
+          const ymd = normalizeDateToYMD(f.date);
+          const dateDiffDays = calcDateDiffDays(ymd);
           const exactMatch = targetAmt > 0 && Math.abs(amt - targetAmt) <= 1;
           if (!q && !exactMatch) continue;
           if (q) {
@@ -18495,7 +18511,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
             id: String(f.id),
             sourceModule: 'Family',
             date: dateFmt,
-            ymd: normalizeDateToYMD(f.date),
+            ymd,
+            dateDiffDays,
             title: String(f.content || f.note || 'Giao dịch thu chi'),
             quantity: 1,
             unitPrice: amt,
@@ -18514,7 +18531,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           });
         }
 
-        results.sort((a, b) => (b.score - a.score) || String(b.ymd || '').localeCompare(String(a.ymd || '')));
+        results.sort((a, b) => (b.score - a.score) || ((a.dateDiffDays ?? 999999) - (b.dateDiffDays ?? 999999)) || String(b.ymd || '').localeCompare(String(a.ymd || '')));
         return res.status(200).json({ success: true, items: results.slice(0, 60) });
       }
 
