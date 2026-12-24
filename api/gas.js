@@ -18289,6 +18289,396 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         return res.status(200).json({ success: true, message: '✅ Đã bỏ qua giao dịch trên App!' });
       }
 
+      case 'searchOtherWalletOrdersForReconcile': {
+        const payload = args[0] || {};
+        const targetWId = String(payload.targetWalletId || payload.walletId || '').trim();
+        const targetWName = String(payload.targetWalletName || payload.walletName || '').trim();
+        const targetAmt = Math.round(Math.abs(Number(payload.amount || 0)));
+        const q = String(payload.query || '').trim().toLowerCase();
+        const qDigits = q.replace(/[,.\s¥￥]/g, '');
+
+        const targetW = (targetWId || targetWName) ? await findWalletByOrderName(sql, { walletId: targetWId, walletName: targetWName }) : null;
+        const tIdLow = String(targetW?.id || targetWId || '').trim().toLowerCase();
+        const tNameLow = String(targetW?.name || targetWName || '').trim().toLowerCase();
+
+        const [allWallets, poRows, famRows] = await Promise.all([
+          sql`SELECT id, name, type FROM wallets`.catch(() => []),
+          sql`
+            SELECT id, date, product_name, quantity, unit_price, total_amount, inventory_remaining,
+                   wallet_id, wallet_name, status, note, shop, account
+            FROM business_orders
+            WHERE COALESCE(is_deleted, false) = false
+              AND UPPER(COALESCE(order_status, '')) NOT IN ('DA_HUY', 'DA_HOAN_TIEN', 'CANCELLED', 'DELETED')
+              AND COALESCE(total_amount, 0) > 0
+            ORDER BY date DESC, id DESC
+            LIMIT 300
+          `.catch(() => []),
+          sql`
+            SELECT id, date, type, content, amount, wallet_id, wallet_name, status, note
+            FROM family_transactions
+            WHERE COALESCE(UPPER(status), '') NOT IN ('CANCELLED', 'VOID', 'REVERSED', 'DELETED', 'DA_HUY')
+              AND COALESCE(amount, 0) > 0
+            ORDER BY date DESC, id DESC
+            LIMIT 200
+          `.catch(() => [])
+        ]);
+
+        const wById = buildWalletByIdMap(allWallets);
+        const isSameTarget = (wId, wName) => {
+          const idL = String(wId || '').trim().toLowerCase();
+          const nameL = String(wName || '').trim().toLowerCase();
+          if (tIdLow && idL && idL === tIdLow) return true;
+          if (tNameLow && nameL && nameL === tNameLow) return true;
+          return false;
+        };
+        const resolveWName = (wId, wName) => {
+          const cleanId = String(wId || '').trim();
+          if (cleanId && wById.has(cleanId)) return wById.get(cleanId).name;
+          const cleanN = String(wName || '').trim();
+          if (cleanN && wById.has(cleanN)) return wById.get(cleanN).name;
+          return cleanN || cleanId || 'Không rõ ví';
+        };
+
+        const results = [];
+        for (const o of (poRows || [])) {
+          const wNameRes = resolveWName(o.wallet_id, o.wallet_name);
+          if (isSameTarget(o.wallet_id, wNameRes)) continue;
+          const totalAmt = Math.round(Math.abs(Number(o.total_amount || 0)));
+          const qty = Math.max(1, Number(o.quantity || 1));
+          const unitPrice = Math.round(Number(o.unit_price || 0)) || (qty > 0 ? Math.round(totalAmt / qty) : totalAmt);
+          const rem = Math.max(0, Number(o.inventory_remaining !== undefined && o.inventory_remaining !== null ? o.inventory_remaining : qty));
+          const dateFmt = formatYMDToDDMMYYYY(o.date);
+
+          if (q) {
+            const hay = `${o.product_name || ''} ${o.note || ''} ${o.shop || ''} ${o.account || ''} ${wNameRes} ${dateFmt} ${o.date || ''} ${totalAmt} ${unitPrice}`.toLowerCase();
+            const amtMatch = qDigits && /^\d+$/.test(qDigits) && (String(totalAmt).includes(qDigits) || String(unitPrice).includes(qDigits));
+            if (!hay.includes(q) && !amtMatch) continue;
+          }
+
+          const exactMatch = targetAmt > 0 && Math.abs(totalAmt - targetAmt) <= 1;
+          const cleanMultiple = !exactMatch && targetAmt > 0 && unitPrice > 0 && targetAmt < totalAmt && (targetAmt % unitPrice === 0) && (targetAmt / unitPrice) < qty;
+          const canSplit = !exactMatch && targetAmt > 0 && totalAmt > targetAmt;
+          let suggestedSplitQty = qty;
+          if (cleanMultiple) {
+            suggestedSplitQty = Math.round(targetAmt / unitPrice);
+          } else if (canSplit && qty > 1 && unitPrice > 0) {
+            suggestedSplitQty = Math.min(qty - 1, Math.max(1, Math.round(targetAmt / unitPrice)));
+          }
+          const isTempWallet = /chưa rõ|chua ro|tạm|tam/i.test(wNameRes);
+          const score = (exactMatch ? 1000 : (cleanMultiple ? 700 : (canSplit ? 300 : 0))) + (isTempWallet ? 50 : 0);
+
+          results.push({
+            id: String(o.id),
+            sourceModule: 'Purchase',
+            date: dateFmt,
+            ymd: normalizeDateToYMD(o.date),
+            title: String(o.product_name || 'Đơn mua hàng'),
+            quantity: qty,
+            unitPrice,
+            totalAmount: totalAmt,
+            inventoryRemaining: rem,
+            walletId: String(o.wallet_id || ''),
+            walletName: wNameRes,
+            status: String(o.status || 'HOAN_TAT'),
+            note: String(o.note || ''),
+            shop: String(o.shop || ''),
+            exactMatch,
+            cleanMultiple,
+            canSplit,
+            suggestedSplitQty,
+            score
+          });
+        }
+
+        for (const f of (famRows || [])) {
+          const wNameRes = resolveWName(f.wallet_id, f.wallet_name);
+          if (isSameTarget(f.wallet_id, wNameRes)) continue;
+          const amt = Math.round(Math.abs(Number(f.amount || 0)));
+          const dateFmt = formatYMDToDDMMYYYY(f.date);
+          const exactMatch = targetAmt > 0 && Math.abs(amt - targetAmt) <= 1;
+          if (!q && !exactMatch) continue;
+          if (q) {
+            const hay = `${f.content || ''} ${f.note || ''} ${wNameRes} ${dateFmt} ${f.date || ''} ${amt}`.toLowerCase();
+            const amtMatch = qDigits && /^\d+$/.test(qDigits) && String(amt).includes(qDigits);
+            if (!hay.includes(q) && !amtMatch) continue;
+          }
+          results.push({
+            id: String(f.id),
+            sourceModule: 'Family',
+            date: dateFmt,
+            ymd: normalizeDateToYMD(f.date),
+            title: String(f.content || f.note || 'Giao dịch thu chi'),
+            quantity: 1,
+            unitPrice: amt,
+            totalAmount: amt,
+            inventoryRemaining: 0,
+            walletId: String(f.wallet_id || ''),
+            walletName: wNameRes,
+            status: String(f.status || 'HOAN_TAT'),
+            note: String(f.note || ''),
+            shop: '',
+            exactMatch,
+            cleanMultiple: false,
+            canSplit: false,
+            suggestedSplitQty: 1,
+            score: exactMatch ? 900 : 100
+          });
+        }
+
+        results.sort((a, b) => (b.score - a.score) || String(b.ymd || '').localeCompare(String(a.ymd || '')));
+        return res.status(200).json({ success: true, items: results.slice(0, 60) });
+      }
+
+      case 'reassignOrSplitOrderForReconcile': {
+        const payload = args[0] || {};
+        const sourceModule = String(payload.sourceModule || 'Purchase').trim();
+        const orderId = String(payload.orderId || '').trim();
+        const targetWId = String(payload.targetWalletId || payload.walletId || '').trim();
+        const targetWName = String(payload.targetWalletName || payload.walletName || '').trim();
+        const reqSplitAmt = Math.round(Math.abs(Number(payload.splitAmount || 0)));
+        const reqSplitQty = Number(payload.splitQty || 0);
+        const bankEntry = payload.bankEntry || null;
+
+        if (!orderId || (!targetWId && !targetWName)) {
+          return res.status(200).json({ success: false, message: 'Thiếu thông tin đơn hàng hoặc thẻ đích!' });
+        }
+
+        const targetW = await findWalletByOrderName(sql, { walletId: targetWId, walletName: targetWName });
+        if (!targetW) {
+          return res.status(200).json({ success: false, message: 'Không tìm thấy thẻ/ví đích!' });
+        }
+        const targetIsCredit = String(targetW.type || '').toUpperCase() === 'CREDIT';
+        let matchedAppId = orderId;
+        let matchedAppDate = '';
+        let matchedAppAmt = reqSplitAmt;
+        let matchedAppNote = '';
+        let mode = 'MOVE';
+
+        if (sourceModule === 'Purchase') {
+          const rows = await sql`
+            SELECT id, date, warehouse, warehouse_id, product_name, quantity, unit_price, total_amount,
+                   inventory_remaining, wallet_id, wallet_name, status, note, order_status,
+                   shop, shop_id, account, account_id, statement_date, payment_group_id
+            FROM business_orders
+            WHERE id = ${orderId} AND COALESCE(is_deleted, false) = false
+            LIMIT 1
+          `;
+          if (!rows || rows.length === 0) {
+            return res.status(200).json({ success: false, message: 'Không tìm thấy đơn mua hàng này!' });
+          }
+          const orig = rows[0];
+          const origTotal = Math.round(Math.abs(Number(orig.total_amount || 0)));
+          const origQty = Math.max(1, Number(orig.quantity || 1));
+          const origRem = Math.max(0, Number(orig.inventory_remaining !== undefined && orig.inventory_remaining !== null ? orig.inventory_remaining : origQty));
+          const isPreOrder = String(orig.status || '').toUpperCase().includes('PRE');
+          const oldWRef = { walletId: String(orig.wallet_id || ''), walletName: String(orig.wallet_name || '') };
+          const targetWRef = { walletId: String(targetW.id), walletName: String(targetW.name) };
+          const moveAmount = reqSplitAmt > 0 ? Math.min(origTotal, reqSplitAmt) : origTotal;
+          const isFullMove = (moveAmount >= origTotal) || (origQty > 1 && reqSplitQty >= origQty);
+          const targetStmtDate = targetIsCredit ? (getCardDefaultPaymentStatementMonth(orig.date, targetW.closing_date) + '-01') : '';
+          matchedAppDate = formatYMDToDDMMYYYY(orig.date);
+          matchedAppAmt = moveAmount;
+
+          if (isFullMove) {
+            mode = 'MOVE';
+            matchedAppId = String(orig.id);
+            matchedAppNote = `[Mua hàng] - ${orig.product_name || ''} (${origQty})`;
+            await sql`
+              UPDATE business_orders
+              SET wallet_id = ${String(targetW.id)},
+                  wallet_name = ${String(targetW.name)},
+                  statement_date = ${targetStmtDate || orig.statement_date || ''}
+              WHERE id = ${orig.id}
+            `;
+            await adjustWalletForPurchaseOrder(sql, oldWRef, origTotal, isPreOrder, -1);
+            await adjustWalletForPurchaseOrder(sql, targetWRef, origTotal, isPreOrder, +1);
+
+            const ledUpdated = await sql`
+              UPDATE wallet_ledger
+              SET wallet_id = ${String(targetW.id)},
+                  wallet_name = ${String(targetW.name)},
+                  statement_date = ${targetStmtDate || orig.statement_date || ''},
+                  direction = ${targetIsCredit ? 'INCREASE' : 'OUT'},
+                  effect_type = ${isPreOrder ? 'PREORDER_HOLD' : (targetIsCredit ? 'CARD_DEBT' : 'CASH')}
+              WHERE order_id = ${orig.id}
+              RETURNING id
+            `.catch(() => []);
+            if (!ledUpdated || ledUpdated.length === 0) {
+              await upsertWalletLedgerEntry(sql, {
+                date: orig.date,
+                statementDate: targetStmtDate,
+                walletId: String(targetW.id),
+                walletName: String(targetW.name),
+                eventType: isPreOrder ? 'PREORDER_HOLD' : 'PURCHASE_CHARGE',
+                effectType: isPreOrder ? 'PREORDER_HOLD' : (targetIsCredit ? 'CARD_DEBT' : 'CASH'),
+                amount: origTotal,
+                note: `[Mua hàng] - ${orig.product_name || ''}`,
+                orderId: String(orig.id),
+                status: isPreOrder ? 'PENDING' : 'POSTED',
+                direction: targetIsCredit ? 'INCREASE' : 'OUT',
+                sourceModule: 'Purchase'
+              });
+            }
+          } else {
+            mode = 'SPLIT';
+            const stayAmount = Math.max(0, origTotal - moveAmount);
+            let moveQty = 1;
+            let stayQty = origQty;
+            let moveRem = 0;
+            let stayRem = origRem;
+            let moveUnitPrice = moveAmount;
+            let stayUnitPrice = stayAmount;
+
+            if (origQty > 1) {
+              const autoQty = Number(orig.unit_price || 0) > 0 ? Math.round(moveAmount / Number(orig.unit_price)) : 1;
+              moveQty = Math.min(origQty - 1, Math.max(1, Math.round(reqSplitQty > 0 ? reqSplitQty : autoQty)));
+              stayQty = origQty - moveQty;
+              moveRem = Math.min(origRem, moveQty);
+              stayRem = Math.max(0, origRem - moveRem);
+              moveUnitPrice = Math.round(moveAmount / moveQty);
+              stayUnitPrice = Math.round(stayAmount / stayQty);
+            }
+
+            const newId = `${String(orig.id)}_S${String(Date.now()).slice(-4)}`;
+            const splitNote = `${String(orig.note || '').trim()}${orig.note ? ' ' : ''}[Tách từ ${orig.id}]`.trim();
+            matchedAppId = newId;
+            matchedAppNote = `[Mua hàng] - ${orig.product_name || ''} (${moveQty})`;
+
+            await sql`
+              UPDATE business_orders
+              SET quantity = ${stayQty},
+                  unit_price = ${stayUnitPrice},
+                  total_amount = ${stayAmount},
+                  inventory_remaining = ${stayRem}
+              WHERE id = ${orig.id}
+            `;
+            await sql`
+              UPDATE wallet_ledger
+              SET amount = ${stayAmount}
+              WHERE order_id = ${orig.id}
+            `.catch(() => {});
+
+            await sql`
+              INSERT INTO business_orders (
+                id, date, warehouse, warehouse_id, product_name, quantity, unit_price, total_amount,
+                inventory_remaining, wallet_id, wallet_name, status, note, order_status,
+                shop, shop_id, account, account_id, statement_date, is_deleted
+              ) VALUES (
+                ${newId}, ${orig.date}, ${orig.warehouse || ''}, ${orig.warehouse_id || ''},
+                ${orig.product_name || ''}, ${moveQty}, ${moveUnitPrice}, ${moveAmount},
+                ${moveRem}, ${String(targetW.id)}, ${String(targetW.name)}, ${orig.status || 'HOAN_TAT'},
+                ${splitNote}, ${orig.order_status || 'DA_NHAP'},
+                ${orig.shop || ''}, ${orig.shop_id || ''}, ${orig.account || ''}, ${orig.account_id || ''},
+                ${targetStmtDate || ''}, false
+              )
+            `;
+
+            await upsertWalletLedgerEntry(sql, {
+              date: orig.date,
+              statementDate: targetStmtDate,
+              walletId: String(targetW.id),
+              walletName: String(targetW.name),
+              eventType: isPreOrder ? 'PREORDER_HOLD' : 'PURCHASE_CHARGE',
+              effectType: isPreOrder ? 'PREORDER_HOLD' : (targetIsCredit ? 'CARD_DEBT' : 'CASH'),
+              amount: moveAmount,
+              note: `[Mua hàng] - ${orig.product_name || ''} (${moveQty} tách)`,
+              orderId: newId,
+              status: isPreOrder ? 'PENDING' : 'POSTED',
+              direction: targetIsCredit ? 'INCREASE' : 'OUT',
+              sourceModule: 'Purchase'
+            });
+
+            await adjustWalletForPurchaseOrder(sql, oldWRef, moveAmount, isPreOrder, -1);
+            await adjustWalletForPurchaseOrder(sql, targetWRef, moveAmount, isPreOrder, +1);
+          }
+        } else if (sourceModule === 'Family') {
+          const fRows = await sql`
+            SELECT id, date, type, content, amount, wallet_id, wallet_name, status, note, statement_date
+            FROM family_transactions
+            WHERE id = ${orderId}
+            LIMIT 1
+          `;
+          if (!fRows || fRows.length === 0) {
+            return res.status(200).json({ success: false, message: 'Không tìm thấy giao dịch thu chi này!' });
+          }
+          const orig = fRows[0];
+          const amt = Math.round(Math.abs(Number(orig.amount || 0)));
+          const isThu = String(orig.type || '').toLowerCase() === 'thu';
+          const oldWRef = { walletId: String(orig.wallet_id || ''), walletName: String(orig.wallet_name || '') };
+          const targetWRef = { walletId: String(targetW.id), walletName: String(targetW.name) };
+          const targetStmtDate = targetIsCredit ? (getCardDefaultPaymentStatementMonth(orig.date, targetW.closing_date) + '-01') : '';
+          matchedAppId = String(orig.id);
+          matchedAppDate = formatYMDToDDMMYYYY(orig.date);
+          matchedAppAmt = amt;
+          matchedAppNote = String(orig.content || orig.note || 'Thu chi');
+
+          await sql`
+            UPDATE family_transactions
+            SET wallet_id = ${String(targetW.id)},
+                wallet_name = ${String(targetW.name)},
+                statement_date = ${targetStmtDate || orig.statement_date || ''}
+            WHERE id = ${orig.id}
+          `;
+          const sign = isThu ? -1 : +1;
+          await adjustWalletForPurchaseOrder(sql, oldWRef, amt, false, -sign);
+          await adjustWalletForPurchaseOrder(sql, targetWRef, amt, false, sign);
+          await sql`
+            UPDATE wallet_ledger
+            SET wallet_id = ${String(targetW.id)},
+                wallet_name = ${String(targetW.name)},
+                statement_date = ${targetStmtDate || orig.statement_date || ''},
+                direction = ${targetIsCredit ? (isThu ? 'DECREASE' : 'INCREASE') : (isThu ? 'IN' : 'OUT')},
+                effect_type = ${targetIsCredit ? 'CARD_DEBT' : 'CASH'}
+            WHERE order_id = ${orig.id}
+          `.catch(() => {});
+        }
+
+        if (bankEntry) {
+          await recordReconciledRowsHelper(sql, targetW, targetW.name, [{
+            matchType: mode === 'SPLIT' ? 'CROSS_WALLET_SPLIT' : 'CROSS_WALLET_MOVE',
+            status: 'MATCHED',
+            bank: {
+              date: String(bankEntry.date || ''),
+              ymd: normalizeDateToYMD(bankEntry.ymd || bankEntry.date),
+              amount: Math.round(Math.abs(Number(bankEntry.amount || matchedAppAmt))),
+              type: bankEntry.type === '+' ? '+' : '-',
+              note: String(bankEntry.note || ''),
+              sig: String(bankEntry.sig || '')
+            },
+            app: {
+              id: matchedAppId,
+              date: matchedAppDate,
+              amount: matchedAppAmt,
+              note: matchedAppNote
+            },
+            notes: mode === 'SPLIT' ? `Tách đơn & chuyển về ${targetW.name}` : `Chuyển từ thẻ khác về ${targetW.name}`
+          }], 'XWAL_' + Date.now(), 'User');
+        }
+
+        const updatedWallets = await fetchActiveWalletsList(sql).catch(() => []);
+        return res.status(200).json({
+          success: true,
+          mode,
+          movedOrderId: matchedAppId,
+          matchedPair: {
+            matchType: mode === 'SPLIT' ? 'CROSS_WALLET_SPLIT' : 'CROSS_WALLET_MOVE',
+            bank: bankEntry,
+            app: {
+              id: matchedAppId,
+              date: matchedAppDate,
+              amount: matchedAppAmt,
+              type: bankEntry?.type || '-',
+              note: matchedAppNote,
+              module: sourceModule === 'Purchase' ? 'Đơn Mua Hàng' : 'Thu Chi'
+            }
+          },
+          updatedWallets,
+          message: mode === 'SPLIT'
+            ? `✅ Đã tách ${matchedAppAmt.toLocaleString()} ¥ sang ${targetW.name} & khớp sao kê!`
+            : `✅ Đã chuyển đơn sang ${targetW.name} & khớp sao kê!`
+        });
+      }
+
       case 'getTempTransactions': {
         const arg0 = args[0];
         const statusFilter = args[1] ? String(args[1]).trim().toUpperCase() : '';

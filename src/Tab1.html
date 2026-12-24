@@ -1019,6 +1019,57 @@ Ví dụ:
     </div>
   </div>
 
+  <!-- MODAL TÌM & CHUYỂN / TÁCH ĐƠN TỪ THẺ KHÁC (ĐỐI SOÁT SAO KÊ) -->
+  <div id="modal-cross-wallet-match" class="modal-overlay" style="z-index: 295;">
+    <div class="modal-content rounded-2xl border-t-4 border-violet-600 !p-3.5 max-w-[440px] w-full max-h-[90vh] flex flex-col">
+      <div class="flex justify-between items-center mb-2 border-b pb-1.5 shrink-0">
+        <h3 class="text-xs font-black text-slate-900 flex items-center gap-1.5">
+          <span>🔎</span><span>Tìm & Chuyển / Tách Đơn Từ Thẻ Khác</span>
+        </h3>
+        <button type="button" onclick="closeModal('modal-cross-wallet-match')" class="text-slate-400 font-bold text-base cursor-pointer hover:text-slate-600">&times;</button>
+      </div>
+
+      <!-- Dòng sao kê đang đối soát -->
+      <div id="cw-bank-header" class="bg-blue-50/80 border border-blue-200 rounded-xl p-2 mb-2 text-[11px] shrink-0"></div>
+
+      <!-- Ô tìm kiếm -->
+      <div class="flex gap-1.5 mb-2 shrink-0">
+        <input type="text" id="cw-search-input" oninput="cw_onSearchInput()" placeholder="🔍 Tìm tên hàng (VD: EB06), số tiền, tên thẻ..." class="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-violet-500 focus:bg-white transition" />
+        <button type="button" onclick="cw_loadCandidates(true)" class="px-2.5 py-1.5 bg-violet-100 hover:bg-violet-200 text-violet-800 rounded-lg text-[11px] font-bold transition cursor-pointer shrink-0">Tìm</button>
+      </div>
+
+      <!-- Danh sách đơn từ các thẻ/ví khác -->
+      <div id="cw-candidates-list" class="flex-1 overflow-y-auto space-y-1.5 pr-0.5 text-xs min-h-[140px]">
+        <div class="text-center py-6 text-xs text-slate-400 animate-pulse">Đang tìm đơn ở các thẻ khác...</div>
+      </div>
+
+      <!-- Khu vực cấu hình Tách / Chuyển khi đã chọn 1 đơn -->
+      <div id="cw-action-panel" class="hidden mt-2 pt-2 border-t border-slate-200 bg-violet-50/60 rounded-xl p-2.5 space-y-2 shrink-0 text-[11px]">
+        <div class="flex justify-between items-center gap-1">
+          <span id="cw-selected-title" class="font-black text-violet-950 truncate"></span>
+          <span id="cw-selected-wallet" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-violet-200 text-violet-700 shrink-0"></span>
+        </div>
+        <div id="cw-split-controls" class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[9.5px] font-bold text-slate-600 uppercase mb-0.5">Số lượng tách</label>
+            <input type="number" id="cw-split-qty" min="1" step="1" oninput="cw_onSplitQtyInput()" class="w-full bg-white border border-violet-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:ring-1 focus:ring-violet-500" />
+          </div>
+          <div>
+            <label class="block text-[9.5px] font-bold text-slate-600 uppercase mb-0.5">Số tiền chuyển (¥)</label>
+            <input type="text" inputmode="numeric" id="cw-split-amt" oninput="cw_onSplitAmtInput()" class="w-full bg-white border border-violet-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:ring-1 focus:ring-violet-500" />
+          </div>
+        </div>
+        <div id="cw-split-preview" class="text-[10.5px] text-slate-700 bg-white border border-violet-200/80 rounded-lg px-2 py-1.5 leading-snug"></div>
+        <div class="flex gap-1.5">
+          <button type="button" onclick="cw_clearSelection()" class="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-lg text-[11px] font-bold transition cursor-pointer">Đổi đơn</button>
+          <button type="button" id="cw-btn-submit" onclick="cw_submitReassignOrSplit()" class="flex-1 py-1.5 bg-violet-600 hover:bg-violet-700 text-white rounded-lg text-xs font-bold shadow-xs transition cursor-pointer flex items-center justify-center gap-1">
+            <span>↪️</span><span>Xác Nhận Chuyển & Khớp</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- FORM CHUYỂN TIỀN NỘI BỘ / TẤT TOÁN THẺ (CHUNG 1 TÁC VỤ) -->
   <div id="modal-transfer-wallet" class="modal-overlay" style="z-index: 260;">
     <div id="tf-modal-card" class="modal-content rounded-2xl border-t-4 border-indigo-500 !p-3.5 max-w-[350px] w-full">
@@ -15137,7 +15188,7 @@ Ví dụ:
                         <div class="flex items-center gap-1.5 flex-wrap">
                             <span class="font-mono text-xs font-bold text-slate-600">${formatStatementDate(it.date)}</span>
                             <span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-blue-100 text-blue-800">Ngân Hàng</span>
-                            ${!isProcessed && !isIgnored ? `<button onclick="openManualCombineModal(null, ${idx})" class="px-1.5 py-0.5 bg-white hover:bg-amber-50 text-amber-800 font-bold text-[9.5px] rounded-md border border-amber-300 shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-0.5" title="Ghép dòng sao kê này với 1 hoặc nhiều khoản trên App"><span>🔗</span><span>Ghép App</span></button>` : ''}
+                            ${!isProcessed && !isIgnored ? `<button onclick="openManualCombineModal(null, ${idx})" class="px-1.5 py-0.5 bg-white hover:bg-amber-50 text-amber-800 font-bold text-[9.5px] rounded-md border border-amber-300 shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-0.5" title="Ghép dòng sao kê này với 1 hoặc nhiều khoản trên App"><span>🔗</span><span>Ghép App</span></button><button onclick="openCrossWalletMatchModal(${idx})" class="px-1.5 py-0.5 bg-white hover:bg-violet-50 text-violet-800 font-bold text-[9.5px] rounded-md border border-violet-300 shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-0.5" title="Tìm đơn mua / giao dịch ở thẻ khác để chuyển hoặc tách sang thẻ này"><span>🔎</span><span>Tìm thẻ khác</span></button>` : ''}
                         </div>
                         <span class="font-mono text-xs font-black ${amtClass} shrink-0">${amtStr}</span>
                     </div>
@@ -15657,6 +15708,315 @@ Ví dụ:
                 });
         }
     }
+
+    // =========================================================================
+    // TÌM & CHUYỂN / TÁCH ĐƠN TỪ THẺ KHÁC (ĐỐI SOÁT SAO KÊ)
+    // =========================================================================
+    window._cw_state = {
+        bankIdx: -1,
+        bankItem: null,
+        targetWalletId: '',
+        targetWalletName: '',
+        candidates: [],
+        selectedItem: null,
+        searchTimer: null
+    };
+
+    function openCrossWalletMatchModal(bankIdx) {
+        const list = (window.rec_lastResult && window.rec_lastResult.missingInApp) || window.rec_currentMissingAppItems || [];
+        const bankItem = list[bankIdx];
+        if (!bankItem) {
+            showToast("⚠️ Không tìm thấy dòng sao kê để đối chiếu!", true);
+            return;
+        }
+        const wInfo = getReconcileSelectedWallet();
+        const targetWalletId = (window.rec_lastResult && window.rec_lastResult.walletId) || wInfo.walletId || '';
+        const targetWalletName = (window.rec_lastResult && window.rec_lastResult.walletName) || wInfo.walletName || '';
+
+        window._cw_state.bankIdx = bankIdx;
+        window._cw_state.bankItem = bankItem;
+        window._cw_state.targetWalletId = targetWalletId;
+        window._cw_state.targetWalletName = targetWalletName;
+        window._cw_state.candidates = [];
+        window._cw_state.selectedItem = null;
+
+        const headerEl = document.getElementById('cw-bank-header');
+        if (headerEl) {
+            const amt = Math.round(Math.abs(Number(bankItem.amount || 0)));
+            const isInc = bankItem.type === '+';
+            headerEl.innerHTML = `
+                <div class="flex items-center justify-between gap-1.5">
+                    <span class="font-bold text-blue-900">Đang đối soát: <b class="text-violet-700">${escapeHtml(targetWalletName || 'Thẻ này')}</b></span>
+                    <span class="font-mono font-black ${isInc ? 'text-emerald-700' : 'text-rose-700'} text-xs">${isInc ? '+' : '-'}${amt.toLocaleString()} ¥</span>
+                </div>
+                <div class="flex items-center justify-between gap-1 text-[10.5px] text-slate-600 mt-0.5">
+                    <span class="truncate font-semibold">${escapeHtml(bankItem.note || 'Không có nội dung')}</span>
+                    <span class="font-mono shrink-0">${formatStatementDate(bankItem.date)}</span>
+                </div>
+            `;
+        }
+
+        const searchEl = document.getElementById('cw-search-input');
+        if (searchEl) searchEl.value = '';
+        const panelEl = document.getElementById('cw-action-panel');
+        if (panelEl) panelEl.classList.add('hidden');
+
+        openModal('modal-cross-wallet-match');
+        cw_loadCandidates(false);
+    }
+    window.openCrossWalletMatchModal = openCrossWalletMatchModal;
+
+    function cw_onSearchInput() {
+        clearTimeout(window._cw_state.searchTimer);
+        window._cw_state.searchTimer = setTimeout(() => cw_loadCandidates(false), 260);
+    }
+    window.cw_onSearchInput = cw_onSearchInput;
+
+    async function cw_loadCandidates(forceFocus) {
+        const listEl = document.getElementById('cw-candidates-list');
+        if (!listEl) return;
+        const st = window._cw_state;
+        const q = String(document.getElementById('cw-search-input')?.value || '').trim();
+        const bankAmt = Math.round(Math.abs(Number(st.bankItem?.amount || 0)));
+
+        listEl.innerHTML = '<div class="text-center py-6 text-xs text-slate-400 animate-pulse">⏳ Đang tìm đơn ở các thẻ/ví khác...</div>';
+        try {
+            const token = localStorage.getItem('FIN_SESSION_TOKEN') || window.CURRENT_SESSION_TOKEN || '';
+            const resp = await fetch('/api/gas', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': token ? ('Bearer ' + token) : ''
+                },
+                body: JSON.stringify({
+                    action: 'searchOtherWalletOrdersForReconcile',
+                    args: [{
+                        targetWalletId: st.targetWalletId,
+                        targetWalletName: st.targetWalletName,
+                        amount: bankAmt,
+                        query: q
+                    }]
+                })
+            });
+            const res = await resp.json();
+            st.candidates = (res && res.success && Array.isArray(res.items)) ? res.items : [];
+            cw_renderCandidates();
+            if (forceFocus) {
+                const sEl = document.getElementById('cw-search-input');
+                if (sEl) sEl.focus();
+            }
+        } catch (err) {
+            listEl.innerHTML = `<div class="text-center py-6 text-xs text-rose-500">❌ Lỗi tải danh sách: ${escapeHtml(String(err))}</div>`;
+        }
+    }
+    window.cw_loadCandidates = cw_loadCandidates;
+
+    function cw_renderCandidates() {
+        const listEl = document.getElementById('cw-candidates-list');
+        if (!listEl) return;
+        const st = window._cw_state;
+        const items = st.candidates || [];
+
+        if (items.length === 0) {
+            listEl.innerHTML = '<div class="text-center py-6 text-xs text-slate-400 italic">Không tìm thấy đơn nào ở thẻ/ví khác. Thử gõ tên sản phẩm (VD: EB06) hoặc số tiền.</div>';
+            return;
+        }
+
+        const selId = st.selectedItem ? `${st.selectedItem.sourceModule}:${st.selectedItem.id}` : '';
+        listEl.innerHTML = items.map((it, idx) => {
+            const key = `${it.sourceModule}:${it.id}`;
+            const isSel = selId === key;
+            let badge = '';
+            if (it.exactMatch) {
+                badge = '<span class="text-[9px] font-black px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-700 border border-emerald-200">🎯 Khớp tiền 100%</span>';
+            } else if (it.cleanMultiple) {
+                badge = `<span class="text-[9px] font-black px-1.5 py-0.2 rounded bg-violet-100 text-violet-700 border border-violet-200">✂️ Chia hết (${it.suggestedSplitQty}/${it.quantity})</span>`;
+            } else if (it.canSplit) {
+                badge = `<span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200">✂️ Tách được</span>`;
+            }
+
+            const qtyInfo = it.sourceModule === 'Purchase'
+                ? `<span class="text-[10px] text-slate-500 font-semibold">SL: <b>${it.quantity}</b> × ${Number(it.unitPrice || 0).toLocaleString()} ¥ (Tồn: ${it.inventoryRemaining})</span>`
+                : `<span class="text-[10px] text-slate-500 font-semibold">Thu chi</span>`;
+
+            return `
+            <div onclick="cw_selectCandidate(${idx})" class="p-2 rounded-xl border transition cursor-pointer ${isSel ? 'bg-violet-50 border-violet-500 ring-1 ring-violet-300 shadow-xs' : 'bg-white border-slate-200 hover:border-violet-300 hover:bg-slate-50'}">
+                <div class="flex items-center justify-between gap-1">
+                    <div class="flex items-center gap-1 flex-wrap min-w-0">
+                        <span class="text-[10px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 border border-slate-200 truncate max-w-[130px]">💳 ${escapeHtml(it.walletName)}</span>
+                        ${badge}
+                    </div>
+                    <span class="font-mono font-black text-rose-600 text-xs shrink-0">${Number(it.totalAmount || 0).toLocaleString()} ¥</span>
+                </div>
+                <div class="font-bold text-slate-800 text-[11.5px] truncate mt-1" title="${escapeHtml(it.title)}">${escapeHtml(it.title)}</div>
+                <div class="flex items-center justify-between gap-1 mt-0.5">
+                    ${qtyInfo}
+                    <span class="font-mono text-[10px] text-slate-400 shrink-0">${escapeHtml(it.date)}</span>
+                </div>
+            </div>`;
+        }).join('');
+    }
+
+    function cw_selectCandidate(idx) {
+        const st = window._cw_state;
+        const item = (st.candidates || [])[idx];
+        if (!item) return;
+        st.selectedItem = item;
+        cw_renderCandidates();
+
+        const panelEl = document.getElementById('cw-action-panel');
+        const titleEl = document.getElementById('cw-selected-title');
+        const walletEl = document.getElementById('cw-selected-wallet');
+        const controlsEl = document.getElementById('cw-split-controls');
+        const qtyEl = document.getElementById('cw-split-qty');
+        const amtEl = document.getElementById('cw-split-amt');
+
+        if (titleEl) titleEl.textContent = item.title;
+        if (walletEl) walletEl.textContent = `Từ: ${item.walletName}`;
+
+        const bankAmt = Math.round(Math.abs(Number(st.bankItem?.amount || 0)));
+        const isSplittable = (item.sourceModule === 'Purchase' && item.totalAmount > bankAmt && bankAmt > 0);
+
+        if (controlsEl) {
+            controlsEl.classList.toggle('hidden', item.sourceModule !== 'Purchase');
+        }
+        if (qtyEl) {
+            qtyEl.max = String(item.quantity || 1);
+            qtyEl.disabled = (item.quantity <= 1);
+            qtyEl.value = String(isSplittable ? (item.suggestedSplitQty || 1) : (item.quantity || 1));
+        }
+        if (amtEl) {
+            const defAmt = isSplittable ? bankAmt : item.totalAmount;
+            amtEl.value = Number(defAmt || 0).toLocaleString('en-US');
+        }
+        if (panelEl) panelEl.classList.remove('hidden');
+        cw_updateSplitPreview();
+    }
+    window.cw_selectCandidate = cw_selectCandidate;
+
+    function cw_clearSelection() {
+        window._cw_state.selectedItem = null;
+        const panelEl = document.getElementById('cw-action-panel');
+        if (panelEl) panelEl.classList.add('hidden');
+        cw_renderCandidates();
+    }
+    window.cw_clearSelection = cw_clearSelection;
+
+    function cw_onSplitQtyInput() {
+        const item = window._cw_state.selectedItem;
+        if (!item) return;
+        const qtyEl = document.getElementById('cw-split-qty');
+        const amtEl = document.getElementById('cw-split-amt');
+        let q = Math.round(Number(qtyEl?.value || 0));
+        if (q < 1) q = 1;
+        if (q > item.quantity) q = item.quantity;
+        if (amtEl && item.unitPrice > 0) {
+            const calcAmt = (q >= item.quantity) ? item.totalAmount : Math.min(item.totalAmount, q * item.unitPrice);
+            amtEl.value = calcAmt.toLocaleString('en-US');
+        }
+        cw_updateSplitPreview();
+    }
+    window.cw_onSplitQtyInput = cw_onSplitQtyInput;
+
+    function cw_onSplitAmtInput() {
+        cw_updateSplitPreview();
+    }
+    window.cw_onSplitAmtInput = cw_onSplitAmtInput;
+
+    function cw_updateSplitPreview() {
+        const st = window._cw_state;
+        const item = st.selectedItem;
+        const prevEl = document.getElementById('cw-split-preview');
+        const btnEl = document.getElementById('cw-btn-submit');
+        if (!item || !prevEl) return;
+
+        const moveAmt = Math.round(Math.abs(Number(String(document.getElementById('cw-split-amt')?.value || 0).replace(/,/g, ''))));
+        const moveQty = Math.round(Number(document.getElementById('cw-split-qty')?.value || item.quantity || 1));
+        const isFull = (item.sourceModule !== 'Purchase') || (moveAmt >= item.totalAmount) || (item.quantity > 1 && moveQty >= item.quantity);
+
+        if (isFull) {
+            prevEl.innerHTML = `↪️ <b>Chuyển toàn bộ</b> đơn (${item.quantity} · ${item.totalAmount.toLocaleString()} ¥) từ <b>${escapeHtml(item.walletName)}</b> sang <b class="text-violet-700">${escapeHtml(st.targetWalletName)}</b> & khớp sao kê.`;
+            if (btnEl) btnEl.innerHTML = `<span>↪️</span><span>Chuyển Toàn Bộ & Khớp</span>`;
+        } else {
+            const stayAmt = Math.max(0, item.totalAmount - moveAmt);
+            const stayQty = item.quantity > 1 ? Math.max(1, item.quantity - Math.min(item.quantity - 1, Math.max(1, moveQty))) : item.quantity;
+            const actualMoveQty = item.quantity > 1 ? Math.min(item.quantity - 1, Math.max(1, moveQty)) : 1;
+            prevEl.innerHTML = `
+                <div>✂️ <b>Tách sang ${escapeHtml(st.targetWalletName)}:</b> <b class="text-violet-700">${actualMoveQty}</b> (${moveAmt.toLocaleString()} ¥)</div>
+                <div class="text-slate-500">📦 <b>Còn lại ở ${escapeHtml(item.walletName)}:</b> ${stayQty} (${stayAmt.toLocaleString()} ¥) · Tổng kho giữ nguyên ${item.quantity}</div>
+            `;
+            if (btnEl) btnEl.innerHTML = `<span>✂️</span><span>Tách ${actualMoveQty} & Khớp Sao Kê</span>`;
+        }
+    }
+
+    async function cw_submitReassignOrSplit() {
+        const st = window._cw_state;
+        const item = st.selectedItem;
+        if (!item) return;
+
+        const moveAmt = Math.round(Math.abs(Number(String(document.getElementById('cw-split-amt')?.value || 0).replace(/,/g, ''))));
+        const moveQty = Math.round(Number(document.getElementById('cw-split-qty')?.value || item.quantity || 1));
+        if (!moveAmt || moveAmt <= 0 || moveAmt > item.totalAmount) {
+            showToast(`⚠️ Số tiền chuyển phải từ 1 đến ${item.totalAmount.toLocaleString()} ¥!`, true);
+            return;
+        }
+
+        const btn = document.getElementById('cw-btn-submit');
+        if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Đang xử lý...'; }
+
+        try {
+            const token = localStorage.getItem('FIN_SESSION_TOKEN') || window.CURRENT_SESSION_TOKEN || '';
+            const resp = await fetch('/api/gas', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': token ? ('Bearer ' + token) : ''
+                },
+                body: JSON.stringify({
+                    action: 'reassignOrSplitOrderForReconcile',
+                    args: [{
+                        sourceModule: item.sourceModule,
+                        orderId: item.id,
+                        targetWalletId: st.targetWalletId,
+                        targetWalletName: st.targetWalletName,
+                        splitAmount: moveAmt,
+                        splitQty: moveQty,
+                        bankEntry: st.bankItem
+                    }]
+                })
+            });
+            const res = await resp.json();
+            if (res && res.success) {
+                showToast(res.message || "✅ Đã chuyển/tách đơn & khớp sao kê!");
+                closeModal('modal-cross-wallet-match');
+
+                if (Array.isArray(res.updatedWallets) && res.updatedWallets.length > 0 && typeof mergeUpdatedWallets === 'function') {
+                    mergeUpdatedWallets(res.updatedWallets);
+                }
+                if (window.t1_statementCache) {
+                    window.t1_statementCache = {};
+                }
+                if (window.rec_lastResult) {
+                    const targetB = st.bankItem;
+                    window.rec_lastResult.missingInApp = (window.rec_lastResult.missingInApp || []).filter(b => b !== targetB && (!targetB.sig || b.sig !== targetB.sig));
+                    if (!Array.isArray(window.rec_lastResult.matched)) window.rec_lastResult.matched = [];
+                    if (res.matchedPair) window.rec_lastResult.matched.unshift(res.matchedPair);
+                    window.rec_lastResult.summary = window.rec_lastResult.summary || {};
+                    window.rec_lastResult.summary.missingInAppCount = (window.rec_lastResult.missingInApp || []).length;
+                    window.rec_lastResult.summary.matchedCount = (window.rec_lastResult.matched || []).length;
+                    renderReconciliationResults(window.rec_lastResult);
+                }
+            } else {
+                showToast("❌ " + ((res && res.message) || "Không thể chuyển/tách đơn!"), true);
+            }
+        } catch (err) {
+            showToast("❌ Lỗi kết nối: " + err, true);
+        } finally {
+            if (btn) btn.disabled = false;
+            cw_updateSplitPreview();
+        }
+    }
+    window.cw_submitReassignOrSplit = cw_submitReassignOrSplit;
 
     function fetchTempQueueData() {
         const wInfo = getReconcileSelectedWallet();
