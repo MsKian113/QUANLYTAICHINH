@@ -14282,6 +14282,7 @@ Ví dụ:
             isPaste: (window.rec_currentSource === 'PASTE'),
             closingBalance: statementClosingBal,
             bankBalance: statementClosingBal,
+            statementDate: (typeof getReconcileSelectedStatementDate === 'function') ? getReconcileSelectedStatementDate() : '',
             autoSaveTemp: false,
             clearOldTemp: false,
             returnJsonString: true
@@ -14332,6 +14333,11 @@ Ví dụ:
 
                 // Reset hoàn toàn khung dán/tải file và xem trước về rỗng
                 resetStatementInputUI();
+                if (window.t1_statementCache) window.t1_statementCache = {};
+                try {
+                    Object.keys(localStorage).forEach(k => { if (k.startsWith('T1_STMT_V35_')) localStorage.removeItem(k); });
+                    Object.keys(sessionStorage).forEach(k => { if (k.startsWith('T1_STMT_V35_')) sessionStorage.removeItem(k); });
+                } catch (_) {}
 
                 renderReconciliationResults(res);
                 const totalMatchedCount = (Array.isArray(res.matched) ? res.matched.length : 0) + (Array.isArray(res.alreadyReconciled) ? res.alreadyReconciled.length : 0);
@@ -15840,6 +15846,11 @@ Ví dụ:
                             window.rec_lastResult.summary.missingInAppCount = (window.rec_lastResult.missingInApp || []).length;
                             window.rec_lastResult.summary.missingInBankCount = (window.rec_lastResult.missingInBank || []).length;
                             window.rec_lastResult.summary.matchedCount = (window.rec_lastResult.matched || []).length;
+                            if (window.t1_statementCache) window.t1_statementCache = {};
+                            try {
+                                Object.keys(localStorage).forEach(k => { if (k.startsWith('T1_STMT_V35_')) localStorage.removeItem(k); });
+                                Object.keys(sessionStorage).forEach(k => { if (k.startsWith('T1_STMT_V35_')) sessionStorage.removeItem(k); });
+                            } catch (_) {}
                             renderReconciliationResults(window.rec_lastResult);
                         }
                     } else {
@@ -15852,6 +15863,7 @@ Ví dụ:
                 .manualMatchTransactions({
                     walletId: walletId,
                     walletName: walletName,
+                    statementDate: (typeof getReconcileSelectedStatementDate === 'function') ? getReconcileSelectedStatementDate() : '',
                     bankItem: selectedBanks[0],
                     bankItems: selectedBanks,
                     appItemIds: ids,

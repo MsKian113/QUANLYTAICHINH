@@ -6143,6 +6143,58 @@ async function recordReconciledRowsHelper(sql, targetWallet, walletNameFallback,
   return inserted;
 }
 
+async function syncReconciledCreditStatementDate(sql, targetWallet, rawAppIds, statementDateRaw) {
+  if (!targetWallet || String(targetWallet.type || '').toUpperCase() !== 'CREDIT') return 0;
+  const stmtIso = normalizeStatementDateIso(statementDateRaw || '');
+  if (!stmtIso || !/^\d{4}-\d{2}-\d{2}$/.test(stmtIso)) return 0;
+
+  const idSet = new Set();
+  (Array.isArray(rawAppIds) ? rawAppIds : []).forEach(raw => {
+    String(raw || '')
+      .split(',')
+      .map(s => s.replace(/#\d+$/, '').trim())
+      .filter(s => s && !s.startsWith('PREV_CP_') && !s.startsWith('OFFSET_') && s !== 'SKIP')
+      .forEach(s => idSet.add(s));
+  });
+  const ids = Array.from(idSet);
+  if (ids.length === 0) return 0;
+
+  const wIdLow = String(targetWallet.id || '').trim().toLowerCase();
+  const wNameLow = String(targetWallet.name || '').trim().toLowerCase();
+
+  await Promise.all([
+    sql`
+      UPDATE wallet_ledger
+      SET statement_date = ${stmtIso}
+      WHERE (id = ANY(${ids}) OR order_id = ANY(${ids}))
+        AND UPPER(COALESCE(event_type, '')) NOT IN ('CARD_SETTLE', 'CARD_PAYMENT')
+        AND (
+          (${wIdLow !== ''} AND LOWER(TRIM(COALESCE(wallet_id, ''))) = ${wIdLow})
+          OR (${wNameLow !== ''} AND LOWER(TRIM(COALESCE(wallet_name, ''))) = ${wNameLow})
+        )
+    `.catch(() => {}),
+    sql`
+      UPDATE business_orders
+      SET statement_date = ${stmtIso}
+      WHERE id = ANY(${ids})
+        AND (
+          (${wIdLow !== ''} AND LOWER(TRIM(COALESCE(wallet_id, ''))) = ${wIdLow})
+          OR (${wNameLow !== ''} AND LOWER(TRIM(COALESCE(wallet_name, ''))) = ${wNameLow})
+        )
+    `.catch(() => {}),
+    sql`
+      UPDATE family_transactions
+      SET statement_date = ${stmtIso}
+      WHERE id = ANY(${ids})
+        AND (
+          (${wIdLow !== ''} AND LOWER(TRIM(COALESCE(wallet_id, ''))) = ${wIdLow})
+          OR (${wNameLow !== ''} AND LOWER(TRIM(COALESCE(wallet_name, ''))) = ${wNameLow})
+        )
+    `.catch(() => {})
+  ]);
+  return ids.length;
+}
+
 // ==========================================
 // CÔNG NỢ ĐỊNH KỲ (RECURRING DEBTS)
 // ==========================================
@@ -18099,6 +18151,19 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           stmtBal = computedBal;
         }
 
+        const explicitRecStmtDate = payload.statementDate || payload.statement_date || '';
+        if (explicitRecStmtDate && String(w.type || '').toUpperCase() === 'CREDIT') {
+          const matchedAppIdsToSync = [
+            ...matched.map(m => m?.app?.id || m?.app?.sourceId || ''),
+            ...alreadyReconciled
+              .filter(m => m?.matchType !== 'PRE_CHECKPOINT' && m?.matchType !== 'AUTO_OFFSET')
+              .map(m => m?.app?.id || m?.app?.sourceId || '')
+          ].filter(Boolean);
+          if (matchedAppIdsToSync.length > 0) {
+            await syncReconciledCreditStatementDate(sql, w, matchedAppIdsToSync, explicitRecStmtDate).catch(() => {});
+          }
+        }
+
         return res.status(200).json({
           success: true,
           walletId: resolvedId,
@@ -18139,6 +18204,11 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         }
         const batchId = String(payload.batchId || ('REC_' + Date.now())).trim();
         const savedCount = await recordReconciledRowsHelper(sql, w, wName, matched, batchId, String(payload.reconciledBy || 'User'));
+        const confirmStmtDate = payload.statementDate || payload.statement_date || '';
+        if (confirmStmtDate && w && String(w.type || '').toUpperCase() === 'CREDIT') {
+          const cIds = matched.map(m => m?.app?.id || m?.app?.sourceId || '').filter(Boolean);
+          if (cIds.length > 0) await syncReconciledCreditStatementDate(sql, w, cIds, confirmStmtDate).catch(() => {});
+        }
         const updatedWallets = await fetchActiveWalletsList(sql);
         return res.status(200).json({
           success: true,
@@ -18239,6 +18309,10 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         }));
 
         await recordReconciledRowsHelper(sql, w, wName, rowsToSave, batchId, 'Manual');
+        const manualStmtDate = payload.statementDate || payload.statement_date || '';
+        if (manualStmtDate && w && String(w.type || '').toUpperCase() === 'CREDIT' && appItemIds.length > 0) {
+          await syncReconciledCreditStatementDate(sql, w, appItemIds, manualStmtDate).catch(() => {});
+        }
 
         return res.status(200).json({
           success: true,
