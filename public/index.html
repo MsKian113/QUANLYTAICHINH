@@ -17658,9 +17658,10 @@ Ví dụ:
 
         let html = '';
         matched.forEach((m, mIdx) => {
-            const appId = (m.app && m.app.id) ? m.app.id : '';
-            const bankSig = (m.bank && m.bank.sig) ? m.bank.sig : '';
+            const appId = String((m.app && m.app.id) || m._prevAppTxId || (m.bank && m.bank._prevAppTxId) || '').replace(/'/g, "\\'");
+            const bankSig = String((m.bank && m.bank.sig) || m.sig || '').replace(/'/g, "\\'");
             const isPrev = m.matchType === 'PREV_BATCH' || m.status === 'MATCHED_PREV_BATCH';
+            const isBeforeCp = m.matchReason === 'BEFORE_CHECKPOINT' || (m.bank && m.bank.matchReason === 'BEFORE_CHECKPOINT');
             const isNear = m.matchType === 'NEAR_DATE';
             const isSkip = m.matchType === 'MANUAL_SKIP';
             const isCombined = m.matchType === 'COMBINED';
@@ -17670,7 +17671,7 @@ Ví dụ:
 
             let badgeHtml = '';
             if (isPrev) {
-                badgeHtml = m.matchReason === 'BEFORE_CHECKPOINT'
+                badgeHtml = isBeforeCp
                     ? '<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800">🔒 Trước mốc chốt</span>'
                     : '<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">🔒 Đã khớp đợt trước</span>';
             } else if (isCombined) {
@@ -17693,7 +17694,7 @@ Ví dụ:
                     </div>
                     <div class="flex items-center gap-1.5">
                         ${badgeHtml}
-                        ${!isPrev ? `
+                        ${!isBeforeCp ? `
                         <button onclick="unmatchReconciledTxUI('${appId}', '${bankSig}', ${mIdx})" class="text-[9px] font-bold text-rose-600 hover:text-rose-800 bg-white hover:bg-rose-50 px-2 py-0.5 rounded border border-rose-200 transition cursor-pointer">
                             ↩️ Hủy khớp
                         </button>` : ''}
