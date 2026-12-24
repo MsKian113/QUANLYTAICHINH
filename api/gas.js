@@ -5547,46 +5547,42 @@ async function attachWalletCheckpointMetaHelper(sql, walletList, prefetchedMeta 
   try {
     const jstNow = new Date(Date.now() + 9 * 3600 * 1000);
     const curYm = jstNow.toISOString().slice(0, 7);
+    const [curY, curM] = curYm.split('-');
     const curYmPrefix = curYm + '%';
+    const curMmYyyySuffix = `%/${curM}/${curY}`;
+
+    const fetchCurMonthRows = () => sql`
+      SELECT wallet_id, wallet_name,
+        SUM(CASE
+          WHEN UPPER(COALESCE(event_type, '')) IN ('CARD_SETTLE', 'CARD_PAYMENT', 'REFUND', 'CASHBACK')
+            OR UPPER(COALESCE(direction, '')) IN ('DECREASE', 'IN')
+          THEN -ABS(COALESCE(amount, 0))
+          ELSE ABS(COALESCE(amount, 0))
+        END) AS net_amt
+      FROM wallet_ledger
+      WHERE (
+          COALESCE(NULLIF(TRIM(statement_date), ''), transaction_date) LIKE ${curYmPrefix}
+          OR COALESCE(NULLIF(TRIM(statement_date), ''), transaction_date) LIKE ${curMmYyyySuffix}
+        )
+        AND UPPER(COALESCE(status, '')) NOT IN ('CANCELLED', 'VOID', 'REVERSED', 'DELETED', 'PENDING', 'PRE_ORDER', 'PREORDER', 'CHO_TRU_THE')
+        AND UPPER(COALESCE(event_type, '')) NOT IN ('PREORDER_HOLD', 'RECONCILE_ADJUST', 'BALANCE_ADJUST')
+        AND UPPER(COALESCE(effect_type, '')) <> 'PREORDER_HOLD'
+      GROUP BY wallet_id, wallet_name
+    `.catch(e => {
+      console.error('attachWalletCheckpointMetaHelper curMonthRows err:', e);
+      return [];
+    });
 
     const [cpRows, recRows, curMonthRows] = prefetchedMeta
       ? [
           prefetchedMeta.cpRows || [],
           prefetchedMeta.recRows || [],
-          prefetchedMeta.curMonthRows || await sql`
-            SELECT wallet_id, wallet_name,
-              SUM(CASE
-                WHEN UPPER(COALESCE(event_type, '')) IN ('CARD_SETTLE', 'CARD_PAYMENT', 'REFUND', 'CASHBACK')
-                  OR UPPER(COALESCE(direction, '')) IN ('DECREASE', 'IN')
-                THEN -ABS(COALESCE(amount, 0))
-                ELSE ABS(COALESCE(amount, 0))
-              END) AS net_amt
-            FROM wallet_ledger
-            WHERE COALESCE(NULLIF(TRIM(statement_date), ''), date) LIKE ${curYmPrefix}
-              AND UPPER(COALESCE(status, '')) NOT IN ('CANCELLED', 'VOID', 'REVERSED', 'DELETED', 'PENDING', 'PRE_ORDER', 'PREORDER', 'CHO_TRU_THE')
-              AND UPPER(COALESCE(event_type, '')) NOT IN ('PREORDER_HOLD', 'RECONCILE_ADJUST', 'BALANCE_ADJUST')
-              AND UPPER(COALESCE(effect_type, '')) <> 'PREORDER_HOLD'
-            GROUP BY wallet_id, wallet_name
-          `.catch(() => [])
+          prefetchedMeta.curMonthRows || await fetchCurMonthRows()
         ]
       : await Promise.all([
           sql`SELECT id, wallet_id, wallet_name, checkpoint_date, checkpoint_balance FROM wallet_checkpoints ORDER BY id DESC`.catch(() => []),
           sql`SELECT wallet_id, wallet_name, MAX(COALESCE(NULLIF(TRIM(bank_date), ''), reconciled_at::text)) as last_rec_date FROM bank_reconciliations GROUP BY wallet_id, wallet_name`.catch(() => []),
-          sql`
-            SELECT wallet_id, wallet_name,
-              SUM(CASE
-                WHEN UPPER(COALESCE(event_type, '')) IN ('CARD_SETTLE', 'CARD_PAYMENT', 'REFUND', 'CASHBACK')
-                  OR UPPER(COALESCE(direction, '')) IN ('DECREASE', 'IN')
-                THEN -ABS(COALESCE(amount, 0))
-                ELSE ABS(COALESCE(amount, 0))
-              END) AS net_amt
-            FROM wallet_ledger
-            WHERE COALESCE(NULLIF(TRIM(statement_date), ''), date) LIKE ${curYmPrefix}
-              AND UPPER(COALESCE(status, '')) NOT IN ('CANCELLED', 'VOID', 'REVERSED', 'DELETED', 'PENDING', 'PRE_ORDER', 'PREORDER', 'CHO_TRU_THE')
-              AND UPPER(COALESCE(event_type, '')) NOT IN ('PREORDER_HOLD', 'RECONCILE_ADJUST', 'BALANCE_ADJUST')
-              AND UPPER(COALESCE(effect_type, '')) <> 'PREORDER_HOLD'
-            GROUP BY wallet_id, wallet_name
-          `.catch(() => [])
+          fetchCurMonthRows()
         ]);
     const cpById = new Map();
     const cpByName = new Map();
@@ -5605,21 +5601,30 @@ async function attachWalletCheckpointMetaHelper(sql, walletList, prefetchedMeta 
       if (wid && dt && !recById.has(wid)) recById.set(wid, dt);
       if (wname && dt && !recByName.has(wname)) recByName.set(wname, dt);
     }
-    const cmById = new Map();
-    const cmByName = new Map();
+    const wKeyById = new Map();
+    const wKeyByName = new Map();
+    walletList.forEach((w, idx) => {
+      const key = String(idx);
+      const wid = String(w.id || '').trim().toLowerCase();
+      const wname = String(w.name || '').trim().toLowerCase();
+      if (wid) wKeyById.set(wid, key);
+      if (wname) wKeyByName.set(wname, key);
+    });
+    const cmByKey = new Map();
     for (const row of (curMonthRows || [])) {
       const wid = String(row.wallet_id || '').trim().toLowerCase();
       const wname = String(row.wallet_name || '').trim().toLowerCase();
+      const key = (wid && wKeyById.get(wid)) || (wname && wKeyByName.get(wname)) || null;
+      if (key === null) continue;
       const net = Math.round(Number(row.net_amt || 0));
-      if (wid) cmById.set(wid, (cmById.get(wid) || 0) + net);
-      if (wname) cmByName.set(wname, (cmByName.get(wname) || 0) + net);
+      cmByKey.set(key, (cmByKey.get(key) || 0) + net);
     }
-    return walletList.map(w => {
+    return walletList.map((w, idx) => {
       const wid = String(w.id || '').trim().toLowerCase();
       const wname = String(w.name || '').trim().toLowerCase();
       const cp = (wid && cpById.get(wid)) || (wname && cpByName.get(wname)) || null;
       const recDt = (wid && recById.get(wid)) || (wname && recByName.get(wname)) || '';
-      const rawCm = (wid && cmById.has(wid)) ? cmById.get(wid) : ((wname && cmByName.has(wname)) ? cmByName.get(wname) : 0);
+      const rawCm = cmByKey.get(String(idx)) || 0;
       const curMonthDebt = Math.max(0, Math.round(Number(rawCm || 0)));
       return {
         ...w,
