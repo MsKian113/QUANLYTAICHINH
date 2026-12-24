@@ -7495,6 +7495,11 @@ Ví dụ:
             return { month: m, year: y, day: d };
         }
 
+        // Tránh new Date("2026") tự chuyển thành 01/01/2026
+        if (/^\d{4}$/.test(str)) {
+            return { month: null, year: null, day: null };
+        }
+
         try {
             const cleanedStr = str.replace(/\s*\([^)]*\)$/, '');
             const d = new Date(cleanedStr);
@@ -11135,6 +11140,9 @@ Ví dụ:
     function t1_detectHeaderColumns(tokens) {
         if (!tokens || !tokens.length) return null;
         let colDate = null;
+        let colDateYear = null;
+        let colDateMonth = null;
+        let colDateDay = null;
         let colOutflow = null;
         let colInflow = null;
         let colAmount = null;
@@ -11146,8 +11154,19 @@ Ví dụ:
             if (!cleanT) return;
             const colNum = idx + 1;
 
-            // Ngày (Hỗ trợ 取引日, 利用日, 日付, 年月日, date, ngày)
-            if ((cleanT.includes('取引日') || cleanT.includes('利用日') || cleanT.includes('日付') || cleanT.includes('年月日') || cleanT === 'date' || cleanT.includes('ngày')) && !cleanT.includes('期間')) {
+            // Cột tách riêng Năm / Tháng / Ngày (vd: PayPay Bank: 操作日(年), 操作日(月), 操作日(日) hoặc 取引日(年)/(月)/(日), 年/月/日)
+            if (/(?:操作日|取引日|利用日|日付)?\s*[（(]?\s*年\s*[)）]?$/.test(cleanT) || cleanT === 'year' || cleanT === 'năm') {
+                if (!colDateYear) colDateYear = { name: t, index: colNum };
+            }
+            if (/(?:操作日|取引日|利用日|日付)?\s*[（(]?\s*月\s*[)）]?$/.test(cleanT) && !cleanT.includes('予定') && !cleanT.includes('支払') || cleanT === 'month' || cleanT === 'tháng') {
+                if (!colDateMonth) colDateMonth = { name: t, index: colNum };
+            }
+            if (/(?:操作日|取引日|利用日|日付)?\s*[（(]\s*日\s*[)）]$/.test(cleanT) || cleanT === '日' || cleanT === 'day') {
+                if (!colDateDay) colDateDay = { name: t, index: colNum };
+            }
+
+            // Ngày (Hỗ trợ 取引日, 利用日, 操作日, 入出金日, 決済日, 計上日, 引落日, 日付, 年月日, date, ngày)
+            if ((cleanT.includes('取引日') || cleanT.includes('利用日') || cleanT.includes('操作日') || cleanT.includes('入出金日') || cleanT.includes('決済日') || cleanT.includes('計上日') || cleanT.includes('引落日') || cleanT.includes('日付') || cleanT.includes('年月日') || cleanT === 'date' || cleanT.includes('ngày')) && !cleanT.includes('期間')) {
                 if (!colDate) colDate = { name: t, index: colNum };
             }
 
@@ -11187,7 +11206,10 @@ Ví dụ:
             }
         });
 
-        return { colDate, colDesc, colOutflow, colInflow, colAmount, colBalance };
+        if (!colDate && colDateYear && colDateMonth && colDateDay) {
+            colDate = colDateYear;
+        }
+        return { colDate, colDateYear, colDateMonth, colDateDay, colDesc, colOutflow, colInflow, colAmount, colBalance };
     }
 
     window.t1_manualMapping = window.t1_manualMapping || { file: null, paste: null };
@@ -12873,14 +12895,27 @@ Ví dụ:
             }
         }
 
-        // 2. 2026年10月27日 -> 27/10/2026
-        const jp = str.match(/^(\d{4})年(\d{1,2})月(\d{1,2})日?$/);
+        // 1b. Niên hiệu Nhật: 令和8年12月23日 / R08.12.23 / R8/12/23 / 平成31年4月1日 / H31.04.01
+        const jpEra = str.match(/^(令和|平成|[RrHh])\s*(\d{1,2})\s*[年\/\-\.]\s*(\d{1,2})\s*[月\/\-\.]\s*(\d{1,2})\s*日?$/);
+        if (jpEra) {
+            const era = jpEra[1].toUpperCase();
+            const eraYear = parseInt(jpEra[2], 10);
+            const m = parseInt(jpEra[3], 10);
+            const d = parseInt(jpEra[4], 10);
+            const fullYear = (era === '令和' || era === 'R') ? (2018 + eraYear) : (1988 + eraYear);
+            if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+                return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${fullYear}`;
+            }
+        }
+
+        // 2. 2026年10月27日 (có hoặc không có khoảng trắng) -> 27/10/2026
+        const jp = str.match(/^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日?$/);
         if (jp) {
             return `${String(jp[3]).padStart(2, '0')}/${String(jp[2]).padStart(2, '0')}/${jp[1]}`;
         }
 
         // 3. 10月27日 -> 27/10/YYYY
-        const jpShort = str.match(/^(\d{1,2})月(\d{1,2})日?$/);
+        const jpShort = str.match(/^(\d{1,2})\s*月\s*(\d{1,2})\s*日?$/);
         if (jpShort) {
             return `${String(jpShort[2]).padStart(2, '0')}/${String(jpShort[1]).padStart(2, '0')}/${fallbackYear}`;
         }
@@ -13010,24 +13045,26 @@ Ví dụ:
             .filter(l => l.length > 0);
 
         function isRecordStartLine(line) {
-            const l = String(line || '').trim();
+            const l = String(line || '').trim().replace(/^"+/, '');
             if (!l) return false;
             // Dòng năm: 2026年, 令和8年, 2026
             if (/^\s*(?:(20\d{2}|19\d{2})\s*年?|令和\s*\d{1,2}\s*年?|平成\s*\d{1,2}\s*年?)\s*$/i.test(l)) return true;
             // Bắt đầu bằng ngày tháng: YYYY/MM/DD, YYYY-MM-DD, YYYY.MM.DD, YYYY年MM月DD日
             if (/^\s*\d{4}[\/\-\.\s年]\s*\d{1,2}[\/\-\.\s月]\s*\d{1,2}/.test(l)) return true;
+            // Bắt đầu bằng 3 cột CSV/TSV tách riêng Năm,Tháng,Ngày (vd: 2026,12,23 hoặc "2026","12","23")
+            if (/^\s*(?:20\d{2}|19\d{2})"?[,\t;]+"?\d{1,2}"?[,\t;]+"?\d{1,2}\b/.test(l)) return true;
             // Bắt đầu bằng 8 số YYYYMMDD
             if (/^\s*\b20\d{6}\b/.test(l)) return true;
             // Bắt đầu bằng MM/DD hoặc MM-DD hoặc MM.DD hoặc MM月DD日
             if (/^\s*\d{1,2}[\/\-\.\s月]\s*\d{1,2}/.test(l)) return true;
-            // Bắt đầu bằng Reiwa/Heisei
-            if (/^\s*(?:令和|平成)\s*\d{1,2}[\/\-\.\s年]\s*\d{1,2}/.test(l)) return true;
+            // Bắt đầu bằng Reiwa/Heisei (令和8年..., R08.12.23, H31/04/01)
+            if (/^\s*(?:令和|平成|[RrHh])\s*\d{1,2}[\/\-\.\s年]\s*\d{1,2}/.test(l)) return true;
             return false;
         }
 
         function isHeaderKeywordLine(l) {
             const s = String(l || '').trim().toLowerCase();
-            return s.includes('日付') || s.includes('取引日') || s.includes('利用日') || s.includes('date') ||
+            return s.includes('日付') || s.includes('取引日') || s.includes('利用日') || s.includes('操作日') || s.includes('date') ||
                    s.includes('摘要') || s.includes('内容') || s.includes('金額') || s.includes('amount') ||
                    s.includes('支払') || s.includes('入金') || s.includes('残高');
         }
@@ -13114,6 +13151,9 @@ Ví dụ:
         let hasColumnLayout = false;
         let expectedColCount = 0;
         let colDate = -1;
+        let colDateYear = -1;
+        let colDateMonth = -1;
+        let colDateDay = -1;
         let colOutflow = -1;
         let colInflow = -1;
         let colAmount = -1;
@@ -13138,6 +13178,9 @@ Ví dụ:
 
             expectedColCount = tokens.length;
             colDate = det.colDate.index - 1;
+            colDateYear = det.colDateYear ? (det.colDateYear.index - 1) : -1;
+            colDateMonth = det.colDateMonth ? (det.colDateMonth.index - 1) : -1;
+            colDateDay = det.colDateDay ? (det.colDateDay.index - 1) : -1;
             colOutflow = det.colOutflow ? (det.colOutflow.index - 1) : -1;
             colInflow = det.colInflow ? (det.colInflow.index - 1) : -1;
             colAmount = det.colAmount ? (det.colAmount.index - 1) : -1;
@@ -13180,6 +13223,9 @@ Ví dụ:
             if (det.colDate && (det.colOutflow || det.colInflow || det.colAmount)) {
                 expectedColCount = tplTokens.length;
                 colDate = det.colDate.index - 1;
+                colDateYear = det.colDateYear ? (det.colDateYear.index - 1) : -1;
+                colDateMonth = det.colDateMonth ? (det.colDateMonth.index - 1) : -1;
+                colDateDay = det.colDateDay ? (det.colDateDay.index - 1) : -1;
                 colOutflow = det.colOutflow ? (det.colOutflow.index - 1) : -1;
                 colInflow = det.colInflow ? (det.colInflow.index - 1) : -1;
                 colAmount = det.colAmount ? (det.colAmount.index - 1) : -1;
@@ -13252,8 +13298,28 @@ Ví dụ:
             // Cách 1: Đọc theo Cột Header xác định được (từ dòng tiêu đề trong text hoặc mẫu cột đã lưu)
             if (hasColumnLayout && colDate >= 0) {
                 const cols = splitRowByColumns(origLines[i] || rawLine, rawLine, expectedColCount, colDesc);
-                if (cols.length > colDate && cols[colDate]) {
-                    dateStr = cols[colDate];
+                if (colDateYear >= 0 && colDateMonth >= 0 && colDateDay >= 0 && cols.length > Math.max(colDateYear, colDateMonth, colDateDay)) {
+                    const yRaw = String(cols[colDateYear] || '').replace(/[^\d]/g, '');
+                    const mRaw = String(cols[colDateMonth] || '').replace(/[^\d]/g, '');
+                    const dRaw = String(cols[colDateDay] || '').replace(/[^\d]/g, '');
+                    if (/^(?:20\d{2}|19\d{2})$/.test(yRaw) && Number(mRaw) >= 1 && Number(mRaw) <= 12 && Number(dRaw) >= 1 && Number(dRaw) <= 31) {
+                        dateStr = `${yRaw}/${mRaw.padStart(2, '0')}/${dRaw.padStart(2, '0')}`;
+                    }
+                }
+                if (!dateStr && cols.length > colDate && cols[colDate]) {
+                    const rawDCol = String(cols[colDate]).trim();
+                    const yOnly = rawDCol.match(/^(20\d{2}|19\d{2})\s*年?$/);
+                    if (yOnly && cols.length > colDate + 2) {
+                        const mCand = String(cols[colDate + 1] || '').replace(/[^\d]/g, '');
+                        const dCand = String(cols[colDate + 2] || '').replace(/[^\d]/g, '');
+                        if (mCand && dCand && Number(mCand) >= 1 && Number(mCand) <= 12 && Number(dCand) >= 1 && Number(dCand) <= 31) {
+                            dateStr = `${yOnly[1]}/${mCand.padStart(2, '0')}/${dCand.padStart(2, '0')}`;
+                        } else {
+                            dateStr = rawDCol;
+                        }
+                    } else {
+                        dateStr = rawDCol;
+                    }
                 }
                 const dParts = [];
                 if (colDesc >= 0 && cols.length > colDesc && cols[colDesc]) dParts.push(cols[colDesc]);
