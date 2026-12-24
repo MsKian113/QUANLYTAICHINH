@@ -9303,6 +9303,143 @@ Nhiệm vụ: Hãy trích xuất tất cả các dòng giao dịch thành mảng
         }
       }
 
+      case 'aiParseDebtReconcileImages': {
+        const payload = args[0] || {};
+        const images = Array.isArray(payload.images) ? payload.images : (payload.fileData ? [payload.fileData] : []);
+        const rawText = String(payload.rawText || '').trim();
+        const partnerName = String(payload.partnerName || '').trim();
+        const perspective = String(payload.perspective || 'PARTNER_BOOK').toUpperCase(); // PARTNER_BOOK | MY_BOOK | ALL_TRA | ALL_THU
+        const extraHint = String(payload.hint || '').trim();
+        const defaultYear = Number(payload.defaultYear) || new Date().getFullYear();
+
+        const validImages = images.filter(img => img && img.base64).slice(0, 6);
+        if (validImages.length === 0 && !rawText) {
+          return res.status(200).json({ success: false, message: 'Vui lòng tải lên ít nhất 1 hình ảnh hoặc dán nội dung công nợ!' });
+        }
+
+        let perspectiveRule = '';
+        if (perspective === 'ALL_TRA') {
+          perspectiveRule = 'QUY ƯỚC CHIỀU BẮT BUỘC: Người dùng đã chọn tất cả khoản trong ảnh là "Mình nợ đối tác / Đối tác ứng hộ" => Mọi mục đều đặt "direction": "TRA".';
+        } else if (perspective === 'ALL_THU') {
+          perspectiveRule = 'QUY ƯỚC CHIỀU BẮT BUỘC: Người dùng đã chọn tất cả khoản trong ảnh là "Đối tác nợ mình / Mình ứng hộ" => Mọi mục đều đặt "direction": "THU".';
+        } else if (perspective === 'MY_BOOK') {
+          perspectiveRule = `QUY ƯỚC CHIỀU (SỔ CỦA MÌNH):
+- Dấu "+" / "cho vay" / "phải thu" / "mình ứng" / đối tác nợ mình => "direction": "THU"
+- Dấu "-" / "đi vay" / "phải trả" / "nợ" / mình nợ đối tác => "direction": "TRA"`;
+        } else {
+          perspectiveRule = `QUY ƯỚC CHIỀU (SỔ DO ĐỐI TÁC${partnerName ? ' (' + partnerName + ')' : ''} GHI & GỬI SANG — ĐẢO GÓC NHÌN VỀ SỔ CỦA MÌNH):
+- Nếu trong ảnh ghi khoản đối tác chi/ứng hộ/trả giùm/cho mình mượn (hoặc dấu "+" / cột đối tác thu về từ mình) => Mình phải trả đối tác => "direction": "TRA".
+- Nếu trong ảnh ghi khoản mình chi/ứng hộ/chuyển khoản trả bớt cho đối tác (hoặc dấu "-" / đối tác nợ mình) => Đối tác nợ mình / trừ nợ => "direction": "THU".
+- Nếu danh sách chỉ liệt kê các khoản không ghi rõ ai trả ai (ví dụ sổ chị ghi các món chị đã mua giùm mình) => mặc định "direction": "TRA".`;
+        }
+
+        const prompt = `Bạn là trợ lý kế toán chuyên đọc ảnh sổ tay viết tay, ảnh chụp màn hình ghi chú/Excel/tin nhắn công nợ tiếng Việt & tiếng Nhật (đơn vị Yên Nhật JPY).
+${partnerName ? `Đối tác đang đối soát: "${partnerName}".` : ''}
+${extraHint ? `Ghi chú hướng dẫn thêm từ người dùng: "${extraHint}".` : ''}
+${rawText ? `Nội dung text kèm theo:\n---\n${rawText.slice(0, 15000)}\n---` : ''}
+
+${perspectiveRule}
+
+QUY TẮC ĐỌC SỐ TIỀN & NGÀY THÁNG:
+1. Số tiền luôn quy về số nguyên dương Yên Nhật (JPY):
+   - "3,500", "3.500", "3500¥", "3500円" => 3500
+   - "3.5k", "3,5k", "3k5" => 3500; "12k" => 12000
+   - "1 man", "1m", "1万" => 10000; "1.5 man", "1m5", "1万5" => 15000; "2sen", "2千" => 2000
+   - Nếu 1 dòng có phép tính (ví dụ "1200 + 800 = 2000" hoặc "500x3 = 1500") => lấy kết quả cuối cùng (2000, 1500).
+   - Bỏ qua dòng "Tổng cộng / Tổng / Total / 合計" khỏi mảng "items", nhưng ĐỌC số tổng đó vào trường "reportedTotal".
+2. Ngày tháng định dạng "YYYY-MM-DD":
+   - Nếu chỉ có ngày/tháng (ví dụ "12/10", "10/5", "5-12", "12.10"), hãy hiểu theo ngữ cảnh tiếng Việt (DD/MM) trừ khi rõ ràng là kiểu Nhật (MM/DD như "10月12日" -> 10 là tháng, 12 là ngày). Dùng năm ${defaultYear} nếu không ghi năm.
+   - Nếu dòng không có ngày tháng -> để "date": "".
+3. Trích xuất ĐẦY ĐỦ tất cả các khoản mục trong TẤT CẢ các hình ảnh theo đúng thứ tự, không bỏ sót dòng nào. Nếu có nhiều ảnh chụp nối tiếp nhau, gộp thành 1 danh sách duy nhất (không nhân đôi dòng bị lặp ở mép ảnh).
+
+Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
+{
+  "reportedTotal": null,
+  "reportedTotalNote": "",
+  "summaryNote": "",
+  "items": [
+    {
+      "date": "YYYY-MM-DD",
+      "description": "Nội dung khoản nợ ngắn gọn, rõ ràng",
+      "amount": 0,
+      "direction": "TRA",
+      "rawText": "Nguyên văn dòng đọc được trên ảnh",
+      "confidence": "high"
+    }
+  ]
+}`;
+
+        try {
+          const contentsParts = [];
+          validImages.forEach(img => {
+            contentsParts.push({
+              inlineData: {
+                mimeType: img.mimeType || 'image/jpeg',
+                data: img.base64
+              }
+            });
+          });
+          contentsParts.push({ text: prompt });
+
+          const gRes = await callGasGeminiParts(SYSTEM_GEMINI_KEY, contentsParts, 0.1);
+          if (!gRes.ok) {
+            return res.status(200).json({ success: false, message: 'Lỗi kết nối Gemini AI (' + gRes.status + '). Vui lòng thử lại!' });
+          }
+
+          let text = String(gRes.text || '').trim();
+          if (!text) {
+            return res.status(200).json({ success: false, message: 'AI không đọc được khoản công nợ nào từ ảnh này.' });
+          }
+          if (text.startsWith('```json')) text = text.replace(/^```json/i, '').replace(/```$/i, '').trim();
+          else if (text.startsWith('```')) text = text.replace(/^```/i, '').replace(/```$/i, '').trim();
+
+          const parsed = JSON.parse(text);
+          const rawItems = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.items) ? parsed.items : []);
+          const formatted = rawItems.map((it, idx) => {
+            const rawD = String(it.date || '').trim();
+            let isoDate = '';
+            if (/^\d{4}-\d{2}-\d{2}$/.test(rawD)) {
+              isoDate = rawD;
+            } else if (/^\d{4}\/\d{1,2}\/\d{1,2}$/.test(rawD)) {
+              const p = rawD.split('/');
+              isoDate = `${p[0]}-${p[1].padStart(2, '0')}-${p[2].padStart(2, '0')}`;
+            } else if (/^\d{1,2}[\/\-](\d{1,2})[\/\-](\d{4})$/.test(rawD)) {
+              const p = rawD.split(/[\/\-]/);
+              isoDate = `${p[2]}-${p[1].padStart(2, '0')}-${p[0].padStart(2, '0')}`;
+            }
+            const dirRaw = String(it.direction || 'TRA').toUpperCase();
+            const direction = (dirRaw === 'THU' || dirRaw === 'CHO_VAY' || dirRaw === '+') ? 'THU' : 'TRA';
+            const amt = Math.abs(Math.round(Number(String(it.amount || 0).replace(/[^\d.-]/g, '')) || 0));
+            return {
+              id: 'IMG_DEBT_' + (idx + 1) + '_' + Date.now().toString(36),
+              date: isoDate,
+              description: String(it.description || it.note || 'Khoản công nợ').trim(),
+              amount: amt,
+              direction,
+              rawText: String(it.rawText || '').trim(),
+              confidence: String(it.confidence || 'high').toLowerCase()
+            };
+          }).filter(it => it.amount > 0);
+
+          const reportedTotalRaw = (parsed && !Array.isArray(parsed) && parsed.reportedTotal !== null && parsed.reportedTotal !== undefined && parsed.reportedTotal !== '')
+            ? Math.round(Number(String(parsed.reportedTotal).replace(/[^\d.-]/g, '')))
+            : null;
+
+          return res.status(200).json({
+            success: true,
+            items: formatted,
+            count: formatted.length,
+            reportedTotal: Number.isFinite(reportedTotalRaw) ? reportedTotalRaw : null,
+            reportedTotalNote: String(parsed?.reportedTotalNote || '').trim(),
+            summaryNote: String(parsed?.summaryNote || '').trim(),
+            message: `✅ AI đã đọc được ${formatted.length} khoản công nợ từ ${validImages.length > 0 ? validImages.length + ' hình ảnh' : 'nội dung'}!`
+          });
+        } catch (err) {
+          console.error('aiParseDebtReconcileImages error:', err);
+          return res.status(200).json({ success: false, message: 'Lỗi AI đọc ảnh công nợ: ' + err.message });
+        }
+      }
+
       // 1C. LẤY MÃ XÁC NHẬN CHUYỂN TIẾP GMAIL MỚI NHẤT
       case 'getLatestEmailConfirmationCode': {
         const rows = await sql`

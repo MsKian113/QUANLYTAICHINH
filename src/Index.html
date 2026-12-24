@@ -2609,11 +2609,14 @@
     <div id="modal-export-debt-image" class="modal-overlay hidden" style="z-index: 295;">
       <div class="modal-content rounded-2xl border-t-4 border-indigo-600 max-w-[390px] w-full p-3 shadow-2xl bg-white flex flex-col max-h-[92vh] overflow-hidden">
           <!-- TOP: HEADER -->
-          <div class="flex justify-between items-center border-b border-slate-100 pb-1.5 mb-1.5 shrink-0">
-              <h3 class="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+          <div class="flex justify-between items-center border-b border-slate-100 pb-1.5 mb-1.5 shrink-0 gap-2">
+              <h3 id="rpt-modal-title" class="text-xs font-bold text-slate-800 flex items-center gap-1.5 truncate">
                   <span>📸</span> <span>Báo Cáo Công Nợ Ảnh</span>
               </h3>
-              <button type="button" onclick="closeModal('modal-export-debt-image')" class="text-slate-400 font-bold text-xl cursor-pointer hover:text-slate-600 px-1 leading-none">&times;</button>
+              <div class="flex items-center gap-1 shrink-0">
+                  <button type="button" id="btn-rpt-back-preview" onclick="t4_rptToggleReconcileMode(false)" class="hidden text-[10px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-lg cursor-pointer transition whitespace-nowrap">← Xem Báo Cáo</button>
+                  <button type="button" onclick="t4_rptToggleReconcileMode(false); closeModal('modal-export-debt-image')" class="text-slate-400 font-bold text-xl cursor-pointer hover:text-slate-600 px-1 leading-none">&times;</button>
+              </div>
           </div>
 
           <!-- BỘ LỌC KỲ BÁO CÁO (GỌN GÀNG, GHÉP CHUNG 1 HÀNG) -->
@@ -2713,9 +2716,111 @@
               </div>
           </div>
 
+          <!-- ĐỐI SOÁT BẰNG HÌNH ẢNH (HIỆN KHI BẤM NÚT 🔍 ĐỐI SOÁT) -->
+          <div id="debt-report-reconcile-container" class="hidden flex-1 overflow-y-auto border border-violet-200 rounded-xl p-2 bg-slate-50 scroll-touch custom-scroll min-h-[220px] space-y-2">
+              <div class="bg-white p-2.5 rounded-xl border border-violet-200/80 shadow-2xs space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                          <div class="text-[11px] font-extrabold text-violet-950 truncate">🔍 Đối soát ảnh: <span id="t4-rec-hdr-partner" class="text-indigo-700">---</span></div>
+                          <p class="text-[9.5px] text-slate-500">So với <b id="t4-rec-hdr-count">0</b> khoản đang hiển thị theo bộ lọc phía trên</p>
+                      </div>
+                      <button type="button" onclick="t4_recResetAll()" class="text-[9.5px] font-bold text-slate-500 hover:text-rose-600 bg-slate-100 hover:bg-rose-50 px-2 py-1 rounded-lg transition cursor-pointer shrink-0">🗑️ Xóa</button>
+                  </div>
+
+                  <div>
+                      <label class="block text-[9px] font-bold text-slate-500 uppercase mb-0.5">Ảnh ghi theo sổ của ai?</label>
+                      <select id="t4-rec-perspective" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[10.5px] font-semibold text-slate-700 outline-none focus:border-violet-500 cursor-pointer">
+                          <option value="PARTNER_BOOK">Sổ của đối tác gửi (chị ứng là mình Phải trả)</option>
+                          <option value="ALL_TRA">Toàn bộ ảnh là khoản Mình Phải Trả (-)</option>
+                          <option value="ALL_THU">Toàn bộ ảnh là khoản Mình Phải Thu (+)</option>
+                          <option value="MY_BOOK">Sổ của mình (giữ nguyên dấu + Thu / - Trả)</option>
+                      </select>
+                  </div>
+
+                  <div id="t4-rec-dropzone" onclick="document.getElementById('t4-rec-file-input').click()" class="border-2 border-dashed border-violet-300 hover:border-violet-500 bg-violet-50/40 hover:bg-violet-50/80 rounded-xl p-2.5 text-center cursor-pointer transition">
+                      <input type="file" id="t4-rec-file-input" accept="image/*" multiple class="hidden" onchange="t4_recHandleFiles(this.files)" />
+                      <div class="text-lg leading-none mb-0.5">🖼️</div>
+                      <p class="text-[10.5px] font-bold text-violet-900">Chọn ảnh công nợ đối tác gửi (tối đa 6 ảnh)</p>
+                      <p class="text-[9px] text-slate-500 mt-0.5">Ảnh sổ viết tay, ghi chú, Excel, chat • Có thể dán Ctrl+V</p>
+                  </div>
+
+                  <div id="t4-rec-thumbs" class="hidden flex flex-wrap gap-1.5"></div>
+
+                  <input type="text" id="t4-rec-hint" placeholder="Ghi chú thêm cho AI (tuỳ chọn, vd: cột trái chị ứng, cột phải em ứng...)" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[10.5px] text-slate-700 outline-none focus:border-violet-500" />
+
+                  <button type="button" id="btn-t4-rec-run" onclick="t4_recRunAIParse()" class="w-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 active:scale-[0.99] text-white py-2 rounded-xl text-xs font-extrabold shadow-sm transition cursor-pointer flex items-center justify-center gap-1.5">
+                      <span>🤖</span><span>Đọc Ảnh & Đối Soát Tự Động</span>
+                  </button>
+              </div>
+
+              <!-- KẾT QUẢ ĐỐI SOÁT -->
+              <div id="t4-rec-results" class="hidden space-y-2">
+                  <div class="bg-gradient-to-br from-slate-800 to-indigo-950 text-white p-2.5 rounded-xl shadow-sm space-y-1.5">
+                      <div class="flex items-center justify-between gap-2 border-b border-white/10 pb-1">
+                          <span class="text-[9.5px] font-extrabold uppercase tracking-wider text-indigo-200 truncate">📊 Đối soát: <span id="t4-rec-res-partner" class="text-white">---</span></span>
+                          <span id="t4-rec-res-badge" class="text-[9px] font-black px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 shrink-0">Đang lệch</span>
+                      </div>
+                      <div class="grid grid-cols-3 gap-1 text-center">
+                          <div class="bg-white/10 rounded-lg p-1">
+                              <p class="text-[8px] uppercase text-indigo-200 font-bold">Ảnh (<span id="t4-rec-img-count">0</span>)</p>
+                              <p id="t4-rec-img-net" class="text-[11px] font-black mt-0.5">0 ¥</p>
+                          </div>
+                          <div class="bg-white/10 rounded-lg p-1">
+                              <p class="text-[8px] uppercase text-indigo-200 font-bold">Sổ mình (<span id="t4-rec-app-count">0</span>)</p>
+                              <p id="t4-rec-app-net" class="text-[11px] font-black mt-0.5">0 ¥</p>
+                          </div>
+                          <div class="bg-white/15 rounded-lg p-1 border border-white/20">
+                              <p class="text-[8px] uppercase text-amber-200 font-bold">Chênh lệch</p>
+                              <p id="t4-rec-diff-net" class="text-[11px] font-black mt-0.5 text-amber-300">0 ¥</p>
+                          </div>
+                      </div>
+                      <div id="t4-rec-reported-total-box" class="hidden text-[9.5px] bg-white/10 rounded-lg px-2 py-1 text-indigo-100 leading-snug"></div>
+                      <div class="flex flex-wrap gap-1 pt-0.5">
+                          <button type="button" onclick="t4_recFlipAllDirections()" class="flex-1 bg-white/15 hover:bg-white/25 text-white text-[9.5px] font-bold py-1 px-1.5 rounded-lg transition cursor-pointer whitespace-nowrap">🔄 Đảo chiều ảnh</button>
+                          <button type="button" onclick="t4_recAddManualRow()" class="bg-white/15 hover:bg-white/25 text-white text-[9.5px] font-bold py-1 px-2 rounded-lg transition cursor-pointer whitespace-nowrap">➕ Dòng</button>
+                          <button type="button" onclick="t4_recCopySummary()" class="bg-emerald-500 hover:bg-emerald-600 text-white text-[9.5px] font-extrabold py-1 px-2 rounded-lg transition cursor-pointer whitespace-nowrap">📋 Copy</button>
+                      </div>
+                  </div>
+
+                  <!-- THIẾU TRÊN SỔ MÌNH -->
+                  <div id="t4-rec-sec-missing" class="bg-white rounded-xl border border-rose-200 shadow-2xs overflow-hidden">
+                      <div class="bg-rose-50 px-2.5 py-1.5 border-b border-rose-100 flex items-center justify-between gap-2">
+                          <span class="text-[10.5px] font-extrabold text-rose-800">⚠️ Trên ảnh — Thiếu sổ mình (<span id="t4-rec-missing-count">0</span>)</span>
+                          <button type="button" id="btn-t4-rec-add-all" onclick="t4_recAddAllMissingToApp()" class="hidden bg-rose-600 hover:bg-rose-700 active:scale-95 text-white text-[9.5px] font-bold px-2 py-0.5 rounded-md shadow-2xs transition cursor-pointer whitespace-nowrap">➕ Thêm tất cả</button>
+                      </div>
+                      <div id="t4-rec-missing-list" class="divide-y divide-slate-100 p-1.5 space-y-1.5"></div>
+                  </div>
+
+                  <!-- LỆCH CHIỀU -->
+                  <div id="t4-rec-sec-dirmismatch" class="hidden bg-white rounded-xl border border-amber-300 shadow-2xs overflow-hidden">
+                      <div class="bg-amber-50 px-2.5 py-1.5 border-b border-amber-200">
+                          <span class="text-[10.5px] font-extrabold text-amber-900">🔁 Khớp tiền — Lệch chiều Thu/Trả (<span id="t4-rec-dirmismatch-count">0</span>)</span>
+                      </div>
+                      <div id="t4-rec-dirmismatch-list" class="divide-y divide-amber-100 p-1.5 space-y-1.5"></div>
+                  </div>
+
+                  <!-- CHỈ CÓ TRÊN SỔ MÌNH -->
+                  <div id="t4-rec-sec-onlyapp" class="bg-white rounded-xl border border-indigo-200 shadow-2xs overflow-hidden">
+                      <div class="bg-indigo-50 px-2.5 py-1.5 border-b border-indigo-100">
+                          <span class="text-[10.5px] font-extrabold text-indigo-900">📌 Trên sổ mình — Chưa thấy trên ảnh (<span id="t4-rec-onlyapp-count">0</span>)</span>
+                      </div>
+                      <div id="t4-rec-onlyapp-list" class="divide-y divide-slate-100 p-1.5 space-y-1"></div>
+                  </div>
+
+                  <!-- ĐÃ KHỚP -->
+                  <div id="t4-rec-sec-matched" class="bg-white rounded-xl border border-emerald-200 shadow-2xs overflow-hidden">
+                      <button type="button" onclick="document.getElementById('t4-rec-matched-list').classList.toggle('hidden')" class="w-full bg-emerald-50 hover:bg-emerald-100/70 px-2.5 py-1.5 border-b border-emerald-100 flex items-center justify-between gap-2 cursor-pointer transition">
+                          <span class="text-[10.5px] font-extrabold text-emerald-800">✅ Đã khớp (<span id="t4-rec-matched-count">0</span>)</span>
+                          <span class="text-[9.5px] font-bold text-emerald-700">Thu gọn / Mở ▾</span>
+                      </button>
+                      <div id="t4-rec-matched-list" class="divide-y divide-slate-100 p-1.5 space-y-1"></div>
+                  </div>
+              </div>
+          </div>
+
           <div id="rpt-accompanying-msg-text" class="hidden"></div>
 
-          <!-- BOTTOM ACTION BUTTONS: HÀNG 1 CHIA SẺ, HÀNG 2 THANH TOÁN / CHỐT MỐC -->
+          <!-- BOTTOM ACTION BUTTONS: HÀNG 1 CHIA SẺ, HÀNG 2 THANH TOÁN / ĐỐI SOÁT / CHỐT MỐC -->
           <div class="pt-2 shrink-0 border-t border-slate-100 bg-white space-y-1.5">
               <div class="flex gap-1.5">
                   <button type="button" onclick="copyDebtReportImageToClipboard()" id="btn-copy-rpt-img" class="flex-1 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-xl font-bold shadow-xs transition cursor-pointer text-xs flex items-center justify-center gap-1">
@@ -2729,14 +2834,28 @@
                   </button>
               </div>
               <div id="rpt-action-settle-row" class="flex gap-1.5">
-                  <button type="button" onclick="payDebtsFromReport()" id="btn-rpt-pay" class="flex-[1.2] py-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl font-extrabold shadow-sm transition cursor-pointer text-xs flex items-center justify-center gap-1" title="Thanh toán / tất toán toàn bộ các khoản nợ đang chọn trong báo cáo này">
+                  <button type="button" onclick="payDebtsFromReport()" id="btn-rpt-pay" class="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl font-extrabold shadow-sm transition cursor-pointer text-[11px] flex items-center justify-center gap-1 whitespace-nowrap" title="Thanh toán / tất toán toàn bộ các khoản nợ đang chọn trong báo cáo này">
                       <span>💰</span> <span>Thanh Toán</span>
                   </button>
-                  <button type="button" onclick="confirmCheckpointFromReport()" id="btn-rpt-checkpoint" class="flex-1 py-1.5 bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 rounded-xl font-black shadow-sm transition cursor-pointer text-xs flex items-center justify-center gap-1 ring-1 ring-amber-300" title="Chốt mốc đối soát không phát sinh dòng tiền, tạo mốc nợ cho kỳ sau">
+                  <button type="button" onclick="t4_rptToggleReconcileMode()" id="btn-rpt-reconcile" class="flex-1 py-1.5 bg-violet-600 hover:bg-violet-700 active:scale-95 text-white rounded-xl font-extrabold shadow-sm transition cursor-pointer text-[11px] flex items-center justify-center gap-1 whitespace-nowrap" title="Tải ảnh sổ công nợ đối tác gửi để AI tự đọc & đối soát">
+                      <span>🔍</span> <span>Đối Soát</span>
+                  </button>
+                  <button type="button" onclick="confirmCheckpointFromReport()" id="btn-rpt-checkpoint" class="flex-1 py-1.5 bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 rounded-xl font-black shadow-sm transition cursor-pointer text-[11px] flex items-center justify-center gap-1 ring-1 ring-amber-300 whitespace-nowrap" title="Chốt mốc đối soát không phát sinh dòng tiền, tạo mốc nợ cho kỳ sau">
                       <span>📌</span> <span>Chốt Mốc</span>
                   </button>
               </div>
           </div>
+      </div>
+    </div>
+
+    <!-- MODAL ZOOM ẢNH ĐỐI SOÁT -->
+    <div id="modal-t4-rec-zoom" class="modal-overlay hidden" style="z-index: 325;" onclick="if(event.target===this) closeModal('modal-t4-rec-zoom')">
+      <div class="bg-slate-950/95 rounded-2xl p-2 max-w-[95vw] max-h-[90vh] flex flex-col items-center gap-2 shadow-2xl border border-white/15">
+        <div class="w-full flex justify-between items-center px-2 pt-1">
+          <span id="t4-rec-zoom-title" class="text-xs font-bold text-white truncate">Xem ảnh gốc</span>
+          <button type="button" onclick="closeModal('modal-t4-rec-zoom')" class="text-white/80 hover:text-white text-lg font-bold px-2 cursor-pointer">&times;</button>
+        </div>
+        <img id="t4-rec-zoom-img" src="" alt="Ảnh công nợ" class="max-w-full max-h-[80vh] object-contain rounded-xl" />
       </div>
     </div>
 

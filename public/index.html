@@ -34282,7 +34282,7 @@ function doConfirmBatchPreOrdersPayment(itemIds, btnElem, customDate) {
             <button id="btn-partner-banner-export" onclick="exportCurrentPartnerDebtImage()" title="Xuất báo cáo ảnh cho đối tác này" class="bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-[10px] font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer shadow-2xs flex items-center gap-1 shrink-0">
                 📸 Xuất ảnh
             </button>
-            <button id="btn-partner-banner-stmt" onclick="openPartnerDebtStatementModal()" title="Xem sổ nợ chi tiết" class="bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 active:scale-95 text-[10px] font-bold px-2 py-1.5 rounded-lg transition cursor-pointer shadow-2xs flex items-center gap-1 shrink-0">
+            <button id="btn-partner-banner-stmt" onclick="openPartnerDebtStatementModal()" title="Xem sổ nợ chi tiết" class="bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 active:scale-95 text-[10px] font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer shadow-2xs flex items-center gap-1 shrink-0">
                 📑 Sổ nợ
             </button>
         </div>
@@ -35150,6 +35150,9 @@ function doConfirmBatchPreOrdersPayment(itemIds, btnElem, customDate) {
           } else {
               renderDebtCardsList(window.TAB4_DEBTS);
           }
+      }
+      if (typeof t4_recRefreshOpenReportModal === 'function') {
+          t4_recRefreshOpenReportModal();
       }
       if (window.CURRENT_ACTIVE_APP_TAB === 'tab1') {
           if (typeof renderTab1Wallets === 'function') renderTab1Wallets();
@@ -37105,24 +37108,31 @@ function renderDebtReportTableWithFilters() {
           if (paidStatusLblEl) paidStatusLblEl.innerText = 'Trạng Thái:';
           const paidDateDisp = latestPaidIso ? ` (${formatDebtReportDate(latestPaidIso)})` : '';
           if (paidStatusValEl) paidStatusValEl.innerText = `Đã Thanh Toán${paidDateDisp}`;
+          const payBtnEl = document.getElementById('btn-rpt-pay');
           if (cpBtnEl) cpBtnEl.classList.add('hidden');
-          if (settleRowEl) settleRowEl.classList.add('hidden');
+          if (payBtnEl) payBtnEl.classList.add('hidden');
+          if (settleRowEl) settleRowEl.classList.remove('hidden');
       } else if (isMixedPaidReport) {
           const paidNet = paidThuSum - paidTraSum;
           const paidNetSign = paidNet >= 0 ? '+' : '';
+          const payBtnEl = document.getElementById('btn-rpt-pay');
           if (paidBadgeEl) paidBadgeEl.classList.add('hidden');
           if (netLabelEl) netLabelEl.innerText = 'Còn Lại Tất Toán:';
           if (paidRowEl) paidRowEl.classList.remove('hidden');
           if (paidStatusLblEl) paidStatusLblEl.innerText = `Đã Thanh Toán (${paidVisible.length} mục):`;
           if (paidStatusValEl) paidStatusValEl.innerText = `${paidNetSign}${paidNet.toLocaleString()} ¥`;
           if (cpBtnEl) cpBtnEl.classList.remove('hidden');
+          if (payBtnEl) payBtnEl.classList.remove('hidden');
           if (settleRowEl) settleRowEl.classList.remove('hidden');
       } else {
+          const payBtnEl = document.getElementById('btn-rpt-pay');
+          const hideSettleBtns = (unpaidVisible.length === 0 && !hasPriorBal);
           if (paidBadgeEl) paidBadgeEl.classList.add('hidden');
           if (netLabelEl) netLabelEl.innerText = 'Bù Trừ Tất Toán:';
           if (paidRowEl) paidRowEl.classList.add('hidden');
-          if (cpBtnEl) cpBtnEl.classList.remove('hidden');
-          if (settleRowEl) settleRowEl.classList.toggle('hidden', unpaidVisible.length === 0 && !hasPriorBal);
+          if (cpBtnEl) cpBtnEl.classList.toggle('hidden', hideSettleBtns);
+          if (payBtnEl) payBtnEl.classList.toggle('hidden', hideSettleBtns);
+          if (settleRowEl) settleRowEl.classList.remove('hidden');
       }
 
       const payableAmt = Math.abs(netBalance);
@@ -37157,6 +37167,9 @@ function renderDebtReportTableWithFilters() {
       window.CURRENT_REPORT_PARTNER = partnerDisplayName;
       window.CURRENT_REPORT_TO_DATE = toVal || getTodayString();
 
+      if (typeof t4_recSyncReportContext === 'function') {
+          t4_recSyncReportContext();
+      }
       if (typeof t4_resetAndPreRenderDebtReport === 'function') {
           t4_resetAndPreRenderDebtReport();
       }
@@ -37168,6 +37181,9 @@ function renderDebtReportTableWithFilters() {
           return;
       }
 
+      if (typeof t4_rptToggleReconcileMode === 'function') {
+          t4_rptToggleReconcileMode(false);
+      }
       window.T4_EXCLUDED_REPORT_IDS = new Set();
       const drawer = document.getElementById('drawer-prior-items');
       if (drawer) drawer.classList.add('hidden');
@@ -38885,6 +38901,803 @@ function renderDebtReportTableWithFilters() {
       }
   }
   window.submitQuy21Quick = submitQuy21Quick;
+
+  // =========================================================================
+  // SUBTAB 3: ĐỐI SOÁT CÔNG NỢ BẰNG HÌNH ẢNH (AI OCR + AUTO-MATCHING)
+  // =========================================================================
+  window._t4RecState = window._t4RecState || {
+      images: [], // [{ id, name, mimeType, base64, dataUrl }]
+      parsedItems: [], // [{ id, date, description, amount, direction, rawText, confidence }]
+      reportedTotal: null,
+      reportedTotalNote: '',
+      summaryNote: '',
+      lastResult: null
+  };
+
+  function t4_recEscHtml(str) {
+      return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+  }
+
+  function t4_recFmtSignedYen(val) {
+      const n = Math.round(Number(val) || 0);
+      return (n > 0 ? '+' : '') + n.toLocaleString('en-US') + ' ¥';
+  }
+
+  function t4_recNormText(s) {
+      return String(s || '')
+          .toLowerCase()
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .replace(/đ/g, 'd')
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+  }
+
+  function t4_recIsThuItem(item) {
+      const lUp = String(item?.loai || '').toUpperCase();
+      const tUp = (String(item?.ten || '') + ' ' + String(item?.noidung || '')).toUpperCase();
+      return lUp === 'THU' || lUp === 'CHO_VAY' || lUp.includes('THU') || lUp.includes('KHÁCH') || lUp.includes('CHO VAY') || lUp.includes('CẦN THU') || tUp.includes('CHO VAY') || tUp.includes('KHÁCH NỢ');
+  }
+
+  function t4_recParseDateMs(val) {
+      if (!val) return 0;
+      const str = String(val).trim();
+      if (!str) return 0;
+      if (/^\d{4}-\d{1,2}-\d{1,2}/.test(str)) {
+          const p = str.split(' ')[0].split('-');
+          return new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10)).getTime() || 0;
+      }
+      if (/^\d{1,2}\/\d{1,2}\/\d{2,4}/.test(str)) {
+          const p = str.split(' ')[0].split('/');
+          let y = parseInt(p[2], 10);
+          if (y < 100) y += 2000;
+          return new Date(y, parseInt(p[1], 10) - 1, parseInt(p[0], 10)).getTime() || 0;
+      }
+      const d = new Date(str);
+      return isNaN(d.getTime()) ? 0 : d.getTime();
+  }
+
+  function t4_recGetActivePartner() {
+      const raw = String(window.CURRENT_REPORT_PARTNER || document.getElementById('rpt-partner-name')?.innerText || '').trim();
+      if (!raw || raw.toUpperCase() === 'BÁO CÁO TỔNG HỢP' || raw.toUpperCase() === 'ĐỐI TÁC') return '';
+      return raw;
+  }
+
+  function t4_recSyncReportContext() {
+      const partnerName = t4_recGetActivePartner() || (document.getElementById('rpt-partner-name')?.innerText?.trim() || '---');
+      const items = Array.isArray(window.CURRENT_REPORT_INCLUDED_ITEMS) ? window.CURRENT_REPORT_INCLUDED_ITEMS : [];
+      const elHdrPartner = document.getElementById('t4-rec-hdr-partner');
+      const elHdrCount = document.getElementById('t4-rec-hdr-count');
+      if (elHdrPartner) elHdrPartner.innerText = partnerName;
+      if (elHdrCount) elHdrCount.innerText = String(items.length);
+      if (window._t4RecState && window._t4RecState.parsedItems && window._t4RecState.parsedItems.length > 0) {
+          t4_recRecomputeAndRender();
+      }
+  }
+  window.t4_recSyncReportContext = t4_recSyncReportContext;
+
+  function t4_rptToggleReconcileMode(forceState) {
+      const previewEl = document.getElementById('debt-report-preview-container');
+      const recEl = document.getElementById('debt-report-reconcile-container');
+      const titleEl = document.getElementById('rpt-modal-title');
+      const backBtn = document.getElementById('btn-rpt-back-preview');
+      const recBtn = document.getElementById('btn-rpt-reconcile');
+      if (!previewEl || !recEl) return;
+
+      const isCurrentlyRec = !recEl.classList.contains('hidden');
+      const nextRec = (typeof forceState === 'boolean') ? forceState : !isCurrentlyRec;
+
+      previewEl.classList.toggle('hidden', nextRec);
+      recEl.classList.toggle('hidden', !nextRec);
+      if (backBtn) backBtn.classList.toggle('hidden', !nextRec);
+      if (titleEl) {
+          titleEl.innerHTML = nextRec
+              ? '<span>🔍</span> <span>Đối Soát Công Nợ Ảnh</span>'
+              : '<span>📸</span> <span>Báo Cáo Công Nợ Ảnh</span>';
+      }
+      if (recBtn) {
+          recBtn.innerHTML = nextRec
+              ? '<span>📄</span> <span>Báo Cáo</span>'
+              : '<span>🔍</span> <span>Đối Soát</span>';
+      }
+      if (nextRec) {
+          t4_recSyncReportContext();
+      }
+  }
+  window.t4_rptToggleReconcileMode = t4_rptToggleReconcileMode;
+
+  function t4_recRefreshOpenReportModal() {
+      const modal = document.getElementById('modal-export-debt-image');
+      if (!modal || modal.classList.contains('hidden')) return;
+      const partnerName = t4_recGetActivePartner();
+      if (!partnerName) return;
+      const allDebts = (window.TAB4_ALL_DEBTS && window.TAB4_ALL_DEBTS.length > 0) ? window.TAB4_ALL_DEBTS : (window.TAB4_DEBTS || []);
+      const pLow = partnerName.toLowerCase();
+      const updatedPartnerItems = allDebts.filter(d => String(d.ten || d.name || '').trim().toLowerCase() === pLow);
+      if (updatedPartnerItems.length > 0) {
+          window.CURRENT_REPORT_ALL_ITEMS = updatedPartnerItems;
+          if (typeof renderDebtReportTableWithFilters === 'function') {
+              renderDebtReportTableWithFilters();
+          }
+      }
+  }
+  window.t4_recRefreshOpenReportModal = t4_recRefreshOpenReportModal;
+
+  function t4_recCompressImageFile(file) {
+      return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = () => reject(new Error('Không đọc được file ảnh'));
+          reader.onload = (ev) => {
+              const img = new Image();
+              img.onerror = () => {
+                  const dataUrl = ev.target.result;
+                  resolve({
+                      id: 'IMG_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+                      name: file.name || 'image.jpg',
+                      mimeType: file.type || 'image/jpeg',
+                      base64: String(dataUrl).split(',')[1] || '',
+                      dataUrl
+                  });
+              };
+              img.onload = () => {
+                  const MAX_DIM = 1600;
+                  let w = img.width;
+                  let h = img.height;
+                  if (w > MAX_DIM || h > MAX_DIM) {
+                      if (w >= h) {
+                          h = Math.round((h * MAX_DIM) / w);
+                          w = MAX_DIM;
+                      } else {
+                          w = Math.round((w * MAX_DIM) / h);
+                          h = MAX_DIM;
+                      }
+                  }
+                  const canvas = document.createElement('canvas');
+                  canvas.width = w;
+                  canvas.height = h;
+                  const ctx = canvas.getContext('2d');
+                  ctx.drawImage(img, 0, 0, w, h);
+                  const outUrl = canvas.toDataURL('image/jpeg', 0.82);
+                  resolve({
+                      id: 'IMG_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+                      name: file.name || 'image.jpg',
+                      mimeType: 'image/jpeg',
+                      base64: outUrl.split(',')[1] || '',
+                      dataUrl: outUrl
+                  });
+              };
+              img.src = ev.target.result;
+          };
+          reader.readAsDataURL(file);
+      });
+  }
+
+  async function t4_recHandleFiles(fileList) {
+      const files = Array.from(fileList || []).filter(f => f && f.type && f.type.startsWith('image/'));
+      if (files.length === 0) return;
+      const remain = Math.max(0, 6 - window._t4RecState.images.length);
+      if (remain <= 0) {
+          showToast('⚠️ Tối đa 6 ảnh mỗi lần đối soát!', true);
+          return;
+      }
+      const picked = files.slice(0, remain);
+      for (const f of picked) {
+          try {
+              const compressed = await t4_recCompressImageFile(f);
+              window._t4RecState.images.push(compressed);
+          } catch (e) {
+              console.error('t4_recCompressImageFile error:', e);
+          }
+      }
+      const inputEl = document.getElementById('t4-rec-file-input');
+      if (inputEl) inputEl.value = '';
+      t4_recRenderThumbs();
+  }
+  window.t4_recHandleFiles = t4_recHandleFiles;
+
+  function t4_recRenderThumbs() {
+      const box = document.getElementById('t4-rec-thumbs');
+      if (!box) return;
+      const imgs = window._t4RecState.images || [];
+      if (imgs.length === 0) {
+          box.classList.add('hidden');
+          box.innerHTML = '';
+          return;
+      }
+      box.classList.remove('hidden');
+      box.innerHTML = imgs.map((img, idx) => `
+        <div class="relative group w-16 h-16 rounded-xl overflow-hidden border border-indigo-200 shadow-2xs bg-slate-100 shrink-0">
+          <img src="${img.dataUrl}" alt="Ảnh ${idx + 1}" onclick="t4_recZoomImage('${img.id}')" class="w-full h-full object-cover cursor-pointer" title="Bấm để phóng to" />
+          <button type="button" onclick="t4_recRemoveImage('${img.id}')" class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600/90 text-white text-[9px] font-black flex items-center justify-center cursor-pointer shadow">✕</button>
+          <span class="absolute bottom-0 inset-x-0 bg-black/55 text-white text-[8px] font-bold text-center py-0.2">#${idx + 1}</span>
+        </div>
+      `).join('');
+  }
+
+  function t4_recRemoveImage(imgId) {
+      window._t4RecState.images = (window._t4RecState.images || []).filter(i => i.id !== imgId);
+      t4_recRenderThumbs();
+  }
+  window.t4_recRemoveImage = t4_recRemoveImage;
+
+  function t4_recZoomImage(imgId) {
+      const found = (window._t4RecState.images || []).find(i => i.id === imgId);
+      if (!found) return;
+      const imgEl = document.getElementById('t4-rec-zoom-img');
+      const titleEl = document.getElementById('t4-rec-zoom-title');
+      if (imgEl) imgEl.src = found.dataUrl;
+      if (titleEl) titleEl.innerText = found.name || 'Xem ảnh gốc';
+      openModal('modal-t4-rec-zoom');
+  }
+  window.t4_recZoomImage = t4_recZoomImage;
+
+  function t4_recResetAll() {
+      window._t4RecState.images = [];
+      window._t4RecState.parsedItems = [];
+      window._t4RecState.reportedTotal = null;
+      window._t4RecState.reportedTotalNote = '';
+      window._t4RecState.summaryNote = '';
+      window._t4RecState.lastResult = null;
+      const hintEl = document.getElementById('t4-rec-hint');
+      if (hintEl) hintEl.value = '';
+      const resEl = document.getElementById('t4-rec-results');
+      if (resEl) resEl.classList.add('hidden');
+      t4_recRenderThumbs();
+  }
+  window.t4_recResetAll = t4_recResetAll;
+
+  // Hỗ trợ dán ảnh trực tiếp bằng Ctrl+V / Cmd+V khi đang mở khung Đối soát trong Báo Cáo Công Nợ Ảnh
+  if (!window._t4RecPasteBound) {
+      window._t4RecPasteBound = true;
+      document.addEventListener('paste', function(e) {
+          const modal = document.getElementById('modal-export-debt-image');
+          const recEl = document.getElementById('debt-report-reconcile-container');
+          if (!modal || modal.classList.contains('hidden') || !recEl || recEl.classList.contains('hidden')) return;
+          const items = (e.clipboardData && e.clipboardData.items) ? Array.from(e.clipboardData.items) : [];
+          const imgFiles = items.filter(it => it.type && it.type.startsWith('image/')).map(it => it.getAsFile()).filter(Boolean);
+          if (imgFiles.length > 0) {
+              e.preventDefault();
+              t4_recHandleFiles(imgFiles);
+              showToast(`📋 Đã dán ${imgFiles.length} hình ảnh vào mục đối soát!`);
+          }
+      });
+  }
+
+  async function t4_recCallApi(action, argPayload) {
+      if (typeof callServerMasterRouter === 'function') {
+          return await callServerMasterRouter({ action, args: [argPayload] });
+      }
+      const headers = { 'Content-Type': 'application/json' };
+      if (typeof t1_getApiAuthHeader === 'function') {
+          const authH = t1_getApiAuthHeader();
+          if (authH) headers['Authorization'] = authH;
+      } else if (window.CURRENT_SESSION_TOKEN) {
+          headers['Authorization'] = 'Bearer ' + window.CURRENT_SESSION_TOKEN;
+      }
+      const resp = await fetch('/api/gas', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ action, args: [argPayload] })
+      });
+      return await resp.json();
+  }
+
+  async function t4_recRunAIParse() {
+      const imgs = window._t4RecState.images || [];
+      if (imgs.length === 0) {
+          showToast('⚠️ Vui lòng chọn hoặc dán ít nhất 1 hình ảnh công nợ!', true);
+          return;
+      }
+      const partnerName = t4_recGetActivePartner();
+      const perspective = document.getElementById('t4-rec-perspective')?.value || 'PARTNER_BOOK';
+      const hint = document.getElementById('t4-rec-hint')?.value?.trim() || '';
+      const btn = document.getElementById('btn-t4-rec-run');
+      const origHtml = btn ? btn.innerHTML : '';
+
+      if (btn) {
+          btn.disabled = true;
+          btn.innerHTML = '<span class="animate-spin inline-block">⏳</span><span>AI đang đọc hình ảnh công nợ...</span>';
+      }
+
+      try {
+          const payload = {
+              partnerName,
+              perspective,
+              hint,
+              defaultYear: new Date().getFullYear(),
+              images: imgs.map(i => ({ mimeType: i.mimeType, base64: i.base64 }))
+          };
+          const res = await t4_recCallApi('aiParseDebtReconcileImages', payload);
+          if (!res || !res.success || !Array.isArray(res.items) || res.items.length === 0) {
+              showToast('❌ ' + (res?.message || 'AI không đọc được khoản công nợ nào trong ảnh.'), true);
+              return;
+          }
+          window._t4RecState.parsedItems = res.items;
+          window._t4RecState.reportedTotal = res.reportedTotal ?? null;
+          window._t4RecState.reportedTotalNote = res.reportedTotalNote || '';
+          window._t4RecState.summaryNote = res.summaryNote || '';
+
+          showToast(res.message || `✅ Đã đọc ${res.items.length} khoản công nợ!`);
+          t4_recRecomputeAndRender();
+      } catch (err) {
+          console.error('t4_recRunAIParse error:', err);
+          showToast('❌ Lỗi AI đọc ảnh: ' + (err.message || err), true);
+      } finally {
+          if (btn) {
+              btn.disabled = false;
+              btn.innerHTML = origHtml;
+          }
+      }
+  }
+  window.t4_recRunAIParse = t4_recRunAIParse;
+
+  function t4_recGetAppDebtsForPartner() {
+      const list = Array.isArray(window.CURRENT_REPORT_INCLUDED_ITEMS) ? window.CURRENT_REPORT_INCLUDED_ITEMS : [];
+      return list.map(d => {
+          const isThu = t4_recIsThuItem(d);
+          const isDone = isDebtDone(d);
+          const amt = Math.abs(Math.round(Number(isDone ? (d.tongNo || d.daTra || d.amount || 0) : (d.duNo ?? d.tongNo ?? d.amount ?? 0))));
+          return {
+              id: d.id,
+              date: d.ngay || '',
+              dateMs: t4_recParseDateMs(d.ngay),
+              description: d.noidung || '(Không có nội dung)',
+              amount: amt,
+              direction: isThu ? 'THU' : 'TRA',
+              isDone,
+              raw: d
+          };
+      }).filter(d => d.amount > 0);
+  }
+
+  function t4_recScorePair(imgIt, appIt) {
+      let score = 100;
+      const imgMs = t4_recParseDateMs(imgIt.date);
+      if (imgMs > 0 && appIt.dateMs > 0) {
+          const diffDays = Math.abs(imgMs - appIt.dateMs) / 86400000;
+          if (diffDays <= 0.5) score += 40;
+          else if (diffDays <= 2) score += 25;
+          else if (diffDays <= 7) score += 10;
+          else score -= Math.min(20, diffDays * 0.5);
+      }
+      const imgWords = t4_recNormText(imgIt.description).split(' ').filter(w => w.length >= 2);
+      const appNorm = t4_recNormText(appIt.description);
+      if (imgWords.length > 0 && appNorm) {
+          let hits = 0;
+          imgWords.forEach(w => { if (appNorm.includes(w)) hits++; });
+          score += Math.round((hits / imgWords.length) * 35);
+      }
+      return score;
+  }
+
+  function t4_recComputeMatches(imgItems, appItems) {
+      const usedAppIds = new Set();
+      const matched = [];
+      const dirMismatched = [];
+      const missingInApp = [];
+
+      // Pass 1: Khớp đúng số tiền + đúng chiều (THU/TRA)
+      const unmatchedImgPass1 = [];
+      imgItems.forEach(imgIt => {
+          let bestIdx = -1;
+          let bestScore = -9999;
+          appItems.forEach((appIt, idx) => {
+              if (usedAppIds.has(appIt.id)) return;
+              if (appIt.amount === imgIt.amount && appIt.direction === imgIt.direction) {
+                  const sc = t4_recScorePair(imgIt, appIt);
+                  if (sc > bestScore) {
+                      bestScore = sc;
+                      bestIdx = idx;
+                  }
+              }
+          });
+          if (bestIdx >= 0) {
+              usedAppIds.add(appItems[bestIdx].id);
+              matched.push({ img: imgIt, app: appItems[bestIdx] });
+          } else {
+              unmatchedImgPass1.push(imgIt);
+          }
+      });
+
+      // Pass 2: Khớp số tiền nhưng ngược chiều THU <-> TRA
+      unmatchedImgPass1.forEach(imgIt => {
+          let bestIdx = -1;
+          let bestScore = -9999;
+          appItems.forEach((appIt, idx) => {
+              if (usedAppIds.has(appIt.id)) return;
+              if (appIt.amount === imgIt.amount && appIt.direction !== imgIt.direction) {
+                  const sc = t4_recScorePair(imgIt, appIt);
+                  if (sc > bestScore) {
+                      bestScore = sc;
+                      bestIdx = idx;
+                  }
+              }
+          });
+          if (bestIdx >= 0) {
+              usedAppIds.add(appItems[bestIdx].id);
+              dirMismatched.push({ img: imgIt, app: appItems[bestIdx] });
+          } else {
+              missingInApp.push(imgIt);
+          }
+      });
+
+      const onlyInApp = appItems.filter(a => !usedAppIds.has(a.id));
+      return { matched, dirMismatched, missingInApp, onlyInApp };
+  }
+
+  function t4_recOnPartnerOrScopeChange() {
+      if (window._t4RecState && window._t4RecState.parsedItems.length > 0) {
+          t4_recRecomputeAndRender();
+      }
+  }
+  window.t4_recOnPartnerOrScopeChange = t4_recOnPartnerOrScopeChange;
+
+  function t4_recRecomputeAndRender() {
+      const resBox = document.getElementById('t4-rec-results');
+      if (!resBox) return;
+      const imgItems = window._t4RecState.parsedItems || [];
+      if (imgItems.length === 0) {
+          resBox.classList.add('hidden');
+          return;
+      }
+      resBox.classList.remove('hidden');
+
+      const partnerName = t4_recGetActivePartner();
+      const appItems = t4_recGetAppDebtsForPartner();
+      const result = t4_recComputeMatches(imgItems, appItems);
+      window._t4RecState.lastResult = { partnerName, appItems, ...result };
+
+      const imgNet = imgItems.reduce((s, it) => s + (it.direction === 'THU' ? it.amount : -it.amount), 0);
+      const appNet = appItems.reduce((s, it) => s + (it.direction === 'THU' ? it.amount : -it.amount), 0);
+      const diffNet = imgNet - appNet;
+
+      const elPartner = document.getElementById('t4-rec-res-partner');
+      const elBadge = document.getElementById('t4-rec-res-badge');
+      const elImgCount = document.getElementById('t4-rec-img-count');
+      const elAppCount = document.getElementById('t4-rec-app-count');
+      const elImgNet = document.getElementById('t4-rec-img-net');
+      const elAppNet = document.getElementById('t4-rec-app-net');
+      const elDiffNet = document.getElementById('t4-rec-diff-net');
+
+      if (elPartner) elPartner.innerText = partnerName || '(Chưa chọn đối tác)';
+      if (elImgCount) elImgCount.innerText = String(imgItems.length);
+      if (elAppCount) elAppCount.innerText = String(appItems.length);
+      if (elImgNet) {
+          elImgNet.innerText = t4_recFmtSignedYen(imgNet);
+          elImgNet.className = 'text-xs font-black mt-0.5 ' + (imgNet >= 0 ? 'text-emerald-300' : 'text-rose-300');
+      }
+      if (elAppNet) {
+          elAppNet.innerText = t4_recFmtSignedYen(appNet);
+          elAppNet.className = 'text-xs font-black mt-0.5 ' + (appNet >= 0 ? 'text-emerald-300' : 'text-rose-300');
+      }
+      if (elDiffNet) {
+          elDiffNet.innerText = t4_recFmtSignedYen(diffNet);
+          elDiffNet.className = 'text-xs font-black mt-0.5 ' + (diffNet === 0 ? 'text-emerald-300' : 'text-amber-300');
+      }
+      if (elBadge) {
+          if (!partnerName) {
+              elBadge.innerText = 'Chọn đối tác để so';
+              elBadge.className = 'text-[9.5px] font-black px-2 py-0.5 rounded-full bg-slate-200 text-slate-800';
+          } else if (result.missingInApp.length === 0 && result.onlyInApp.length === 0 && result.dirMismatched.length === 0 && diffNet === 0) {
+              elBadge.innerText = '✅ KHỚP 100%';
+              elBadge.className = 'text-[9.5px] font-black px-2 py-0.5 rounded-full bg-emerald-400 text-slate-950';
+          } else {
+              elBadge.innerText = `Lệch ${Math.abs(diffNet).toLocaleString('en-US')} ¥`;
+              elBadge.className = 'text-[9.5px] font-black px-2 py-0.5 rounded-full bg-amber-400 text-slate-950';
+          }
+      }
+
+      // Kiểm tra tổng ghi trên ảnh (nếu AI đọc được dòng Tổng cộng)
+      const repBox = document.getElementById('t4-rec-reported-total-box');
+      if (repBox) {
+          const repTotal = window._t4RecState.reportedTotal;
+          const imgAbsSum = imgItems.reduce((s, it) => s + it.amount, 0);
+          if (repTotal !== null && repTotal !== undefined) {
+              const matchesNet = Math.abs(Math.abs(repTotal) - Math.abs(imgNet)) === 0;
+              const matchesAbs = Math.abs(Math.abs(repTotal) - imgAbsSum) === 0;
+              const okMark = (matchesNet || matchesAbs)
+                  ? '✅ Khớp với cộng từng dòng AI đọc'
+                  : `⚠️ Khác cộng từng dòng (ròng ${Math.abs(imgNet).toLocaleString('en-US')} ¥ / tổng ${imgAbsSum.toLocaleString('en-US')} ¥) — nên kiểm tra lại ảnh gốc!`;
+              repBox.innerHTML = `🧾 <b>Tổng ghi trên ảnh:</b> ${Number(repTotal).toLocaleString('en-US')} ¥ ${window._t4RecState.reportedTotalNote ? '(' + t4_recEscHtml(window._t4RecState.reportedTotalNote) + ')' : ''} — ${okMark}`;
+              repBox.classList.remove('hidden');
+          } else if (window._t4RecState.summaryNote) {
+              repBox.innerHTML = `📝 <b>Ghi chú AI:</b> ${t4_recEscHtml(window._t4RecState.summaryNote)}`;
+              repBox.classList.remove('hidden');
+          } else {
+              repBox.classList.add('hidden');
+          }
+      }
+
+      // 1. Render Missing in App
+      const elMissingCount = document.getElementById('t4-rec-missing-count');
+      const elMissingList = document.getElementById('t4-rec-missing-list');
+      const btnAddAll = document.getElementById('btn-t4-rec-add-all');
+      if (elMissingCount) elMissingCount.innerText = String(result.missingInApp.length);
+      if (btnAddAll) btnAddAll.classList.toggle('hidden', result.missingInApp.length === 0 || !partnerName);
+      if (elMissingList) {
+          if (result.missingInApp.length === 0) {
+              elMissingList.innerHTML = '<div class="text-center py-2.5 text-[11px] text-emerald-600 font-semibold">🎉 Không có khoản nào bị thiếu trên sổ của bạn!</div>';
+          } else {
+              elMissingList.innerHTML = result.missingInApp.map(it => {
+                  const isThu = it.direction === 'THU';
+                  const dirBadge = isThu
+                      ? '<button type="button" onclick="t4_recToggleItemDir(\'' + it.id + '\')" title="Bấm để đổi Thu/Trả" class="px-1.5 py-0.5 rounded-md text-[9.5px] font-black bg-emerald-100 text-emerald-700 cursor-pointer shrink-0">+ THU</button>'
+                      : '<button type="button" onclick="t4_recToggleItemDir(\'' + it.id + '\')" title="Bấm để đổi Thu/Trả" class="px-1.5 py-0.5 rounded-md text-[9.5px] font-black bg-rose-100 text-rose-700 cursor-pointer shrink-0">- TRẢ</button>';
+                  return `
+                  <div class="pt-1.5 first:pt-0 space-y-1">
+                    <div class="flex items-center gap-1.5">
+                      ${dirBadge}
+                      <input type="text" value="${t4_recEscHtml(it.description)}" onchange="t4_recUpdateItemField('${it.id}','description',this.value)" class="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-800 outline-none focus:border-indigo-500" />
+                      <input type="number" value="${it.amount}" onchange="t4_recUpdateItemField('${it.id}','amount',this.value)" class="w-20 text-right bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-1 text-[11px] font-black ${isThu ? 'text-emerald-600' : 'text-rose-600'} outline-none focus:border-indigo-500" />
+                    </div>
+                    <div class="flex items-center justify-between gap-1.5 pl-1">
+                      <div class="flex items-center gap-1.5 min-w-0">
+                        <input type="date" value="${t4_recEscHtml(it.date || '')}" onchange="t4_recUpdateItemField('${it.id}','date',this.value)" class="bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-0.5 text-[10px] text-slate-600 outline-none" />
+                        ${it.rawText ? `<span class="text-[9.5px] text-slate-400 truncate max-w-[130px]" title="${t4_recEscHtml(it.rawText)}">“${t4_recEscHtml(it.rawText)}”</span>` : ''}
+                      </div>
+                      <div class="flex items-center gap-1 shrink-0">
+                        <button type="button" onclick="t4_recAddSingleToApp('${it.id}')" class="bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-[10px] font-bold px-2 py-1 rounded-lg transition cursor-pointer">➕ Thêm vào sổ</button>
+                        <button type="button" onclick="t4_recDeleteParsedItem('${it.id}')" title="Xóa dòng này khỏi kết quả đọc" class="text-slate-400 hover:text-rose-600 px-1.5 py-1 text-xs font-bold cursor-pointer">✕</button>
+                      </div>
+                    </div>
+                  </div>`;
+              }).join('');
+          }
+      }
+
+      // 1B. Render Direction Mismatched
+      const secDir = document.getElementById('t4-rec-sec-dirmismatch');
+      const elDirCount = document.getElementById('t4-rec-dirmismatch-count');
+      const elDirList = document.getElementById('t4-rec-dirmismatch-list');
+      if (secDir) secDir.classList.toggle('hidden', result.dirMismatched.length === 0);
+      if (elDirCount) elDirCount.innerText = String(result.dirMismatched.length);
+      if (elDirList && result.dirMismatched.length > 0) {
+          elDirList.innerHTML = result.dirMismatched.map(pair => {
+              const imgSign = pair.img.direction === 'THU' ? '+ THU' : '- TRẢ';
+              const appSign = pair.app.direction === 'THU' ? '+ THU' : '- TRẢ';
+              return `
+              <div class="pt-1.5 first:pt-0 flex items-center justify-between gap-2 text-[11px]">
+                <div class="min-w-0 flex-1">
+                  <div class="font-bold text-slate-800 truncate">${t4_recEscHtml(pair.img.description)} <span class="text-amber-700 font-black">(${pair.img.amount.toLocaleString('en-US')} ¥)</span></div>
+                  <div class="text-[9.5px] text-slate-500">Ảnh: <b>${imgSign}</b> (${t4_recEscHtml(pair.img.date || '—')}) ↔ Sổ mình: <b>${appSign}</b> (${t4_recEscHtml(pair.app.date || '—')}) • ${t4_recEscHtml(pair.app.description)}</div>
+                </div>
+                <button type="button" onclick="t4_recToggleItemDir('${pair.img.id}')" class="bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-bold px-2 py-1 rounded-lg cursor-pointer shrink-0">🔄 Đảo chiều ảnh</button>
+              </div>`;
+          }).join('');
+      }
+
+      // 2. Render Only in App
+      const elOnlyCount = document.getElementById('t4-rec-onlyapp-count');
+      const elOnlyList = document.getElementById('t4-rec-onlyapp-list');
+      if (elOnlyCount) elOnlyCount.innerText = String(result.onlyInApp.length);
+      if (elOnlyList) {
+          if (!partnerName) {
+              elOnlyList.innerHTML = '<div class="text-center py-2.5 text-[11px] text-slate-400">Hãy chọn <b>Đối tác đối soát</b> ở trên để đối chiếu với sổ công nợ của bạn.</div>';
+          } else if (result.onlyInApp.length === 0) {
+              elOnlyList.innerHTML = '<div class="text-center py-2.5 text-[11px] text-emerald-600 font-semibold">🎉 Tất cả khoản trên sổ của bạn đều có trên ảnh!</div>';
+          } else {
+              elOnlyList.innerHTML = result.onlyInApp.map(a => {
+                  const isThu = a.direction === 'THU';
+                  return `
+                  <div onclick="if(typeof openEditDebtModal==='function') openEditDebtModal('${a.id}')" class="pt-1.5 first:pt-0 flex items-center justify-between gap-2 text-[11px] cursor-pointer hover:bg-indigo-50/50 rounded-lg px-1 py-0.5 transition">
+                    <div class="min-w-0 flex-1">
+                      <div class="font-bold text-slate-800 truncate">${t4_recEscHtml(a.description)}</div>
+                      <div class="text-[9.5px] text-slate-400">${t4_recEscHtml(a.date || '—')} ${a.isDone ? '• Đã TT' : ''}</div>
+                    </div>
+                    <div class="font-black text-xs shrink-0 ${isThu ? 'text-emerald-600' : 'text-rose-600'}">${isThu ? '+' : '-'}${a.amount.toLocaleString('en-US')} ¥</div>
+                  </div>`;
+              }).join('');
+          }
+      }
+
+      // 3. Render Matched
+      const elMatchCount = document.getElementById('t4-rec-matched-count');
+      const elMatchList = document.getElementById('t4-rec-matched-list');
+      if (elMatchCount) elMatchCount.innerText = String(result.matched.length);
+      if (elMatchList) {
+          if (result.matched.length === 0) {
+              elMatchList.innerHTML = '<div class="text-center py-2 text-[11px] text-slate-400">Chưa có khoản nào khớp tự động.</div>';
+          } else {
+              elMatchList.innerHTML = result.matched.map(pair => {
+                  const isThu = pair.img.direction === 'THU';
+                  return `
+                  <div class="pt-1.5 first:pt-0 flex items-center justify-between gap-2 text-[10.5px]">
+                    <div class="min-w-0 flex-1">
+                      <div class="font-bold text-slate-800 truncate">🖼️ ${t4_recEscHtml(pair.img.description)} <span class="text-slate-400 font-normal">(${t4_recEscHtml(pair.img.date || '—')})</span></div>
+                      <div class="text-[9.5px] text-emerald-700 truncate">📒 ${t4_recEscHtml(pair.app.description)} <span class="text-slate-400">(${t4_recEscHtml(pair.app.date || '—')})</span></div>
+                    </div>
+                    <div class="font-black text-xs shrink-0 ${isThu ? 'text-emerald-600' : 'text-rose-600'}">${isThu ? '+' : '-'}${pair.img.amount.toLocaleString('en-US')} ¥</div>
+                  </div>`;
+              }).join('');
+          }
+      }
+  }
+  window.t4_recRecomputeAndRender = t4_recRecomputeAndRender;
+
+  function t4_recToggleItemDir(itemId) {
+      const it = (window._t4RecState.parsedItems || []).find(x => x.id === itemId);
+      if (!it) return;
+      it.direction = it.direction === 'THU' ? 'TRA' : 'THU';
+      t4_recRecomputeAndRender();
+  }
+  window.t4_recToggleItemDir = t4_recToggleItemDir;
+
+  function t4_recFlipAllDirections() {
+      (window._t4RecState.parsedItems || []).forEach(it => {
+          it.direction = it.direction === 'THU' ? 'TRA' : 'THU';
+      });
+      t4_recRecomputeAndRender();
+      showToast('🔄 Đã đảo chiều Thu ↔ Trả toàn bộ khoản đọc từ ảnh!');
+  }
+  window.t4_recFlipAllDirections = t4_recFlipAllDirections;
+
+  function t4_recUpdateItemField(itemId, field, value) {
+      const it = (window._t4RecState.parsedItems || []).find(x => x.id === itemId);
+      if (!it) return;
+      if (field === 'amount') {
+          it.amount = Math.abs(Math.round(Number(value) || 0));
+      } else {
+          it[field] = String(value || '').trim();
+      }
+      t4_recRecomputeAndRender();
+  }
+  window.t4_recUpdateItemField = t4_recUpdateItemField;
+
+  function t4_recDeleteParsedItem(itemId) {
+      window._t4RecState.parsedItems = (window._t4RecState.parsedItems || []).filter(x => x.id !== itemId);
+      t4_recRecomputeAndRender();
+  }
+  window.t4_recDeleteParsedItem = t4_recDeleteParsedItem;
+
+  function t4_recAddManualRow() {
+      const today = (typeof getTodayString === 'function') ? getTodayString() : new Date().toISOString().slice(0, 10);
+      window._t4RecState.parsedItems.unshift({
+          id: 'IMG_MAN_' + Date.now().toString(36),
+          date: today,
+          description: 'Khoản bổ sung',
+          amount: 1000,
+          direction: 'TRA',
+          rawText: '',
+          confidence: 'manual'
+      });
+      t4_recRecomputeAndRender();
+  }
+  window.t4_recAddManualRow = t4_recAddManualRow;
+
+  async function t4_recSaveItemToDb(partnerName, item) {
+      const today = (typeof getTodayString === 'function') ? getTodayString() : new Date().toISOString().slice(0, 10);
+      const reqId = (typeof generateClientRequestId === 'function')
+          ? generateClientRequestId('REQ_DEBT_REC_')
+          : ('REQ_DEBT_REC_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+      const payload = {
+          requestId: reqId,
+          id: '',
+          ngay: item.date || today,
+          ten: partnerName,
+          loai: item.direction === 'THU' ? 'THU' : 'TRA',
+          sotien: Math.abs(Math.round(Number(item.amount) || 0)),
+          nguon: '',
+          walletId: '',
+          noidung: item.description || 'Đối soát công nợ',
+          ghichu: 'Thêm từ Đối soát ảnh',
+          is_recurring: false,
+          recurring_day: 1,
+          syncFamily: false,
+          familyHu: '',
+          allowEmptyWallet: true,
+          skipWalletUpdate: true,
+          ssTarget: window.CURRENT_USER_SS_ID || ''
+      };
+      return await t4_recCallApi('saveDebtTransaction', payload);
+  }
+
+  async function t4_recAddSingleToApp(itemId) {
+      const partnerName = t4_recGetActivePartner();
+      if (!partnerName) {
+          showToast('⚠️ Báo cáo đang gộp nhiều đối tác — hãy mở báo cáo của 1 đối tác cụ thể để thêm vào sổ!', true);
+          return;
+      }
+      const it = (window._t4RecState.parsedItems || []).find(x => x.id === itemId);
+      if (!it || it.amount <= 0) {
+          showToast('⚠️ Số tiền phải lớn hơn 0!', true);
+          return;
+      }
+      showToast(`⏳ Đang thêm "${it.description}" (${it.amount.toLocaleString('en-US')} ¥)...`);
+      try {
+          const res = await t4_recSaveItemToDb(partnerName, it);
+          if (res && res.success) {
+              showToast(`✅ Đã thêm vào công nợ ${partnerName}!`);
+              if (typeof reloadTab4Data === 'function') reloadTab4Data(true);
+          } else {
+              showToast('❌ ' + (res?.message || 'Không thể lưu khoản nợ!'), true);
+          }
+      } catch (err) {
+          showToast('❌ Lỗi lưu khoản nợ: ' + (err.message || err), true);
+      }
+  }
+  window.t4_recAddSingleToApp = t4_recAddSingleToApp;
+
+  async function t4_recAddAllMissingToApp() {
+      const partnerName = t4_recGetActivePartner();
+      const last = window._t4RecState.lastResult;
+      const list = (last && Array.isArray(last.missingInApp)) ? last.missingInApp : [];
+      if (!partnerName || list.length === 0) return;
+      if (!confirm(`Thêm ${list.length} khoản còn thiếu vào sổ công nợ của "${partnerName}"?\n(Không trừ/cộng số dư ví tiền)`)) return;
+
+      const btn = document.getElementById('btn-t4-rec-add-all');
+      if (btn) { btn.disabled = true; btn.innerText = '⏳ Đang thêm...'; }
+      let okCount = 0;
+      let failMsg = '';
+      try {
+          for (const it of list) {
+              if (!it || it.amount <= 0) continue;
+              const res = await t4_recSaveItemToDb(partnerName, it);
+              if (res && res.success) okCount++;
+              else failMsg = res?.message || 'Lỗi lưu';
+          }
+          if (okCount > 0) {
+              showToast(`✅ Đã thêm ${okCount}/${list.length} khoản vào sổ công nợ ${partnerName}!`);
+              if (typeof reloadTab4Data === 'function') reloadTab4Data(true);
+          } else {
+              showToast('❌ ' + (failMsg || 'Không thêm được khoản nào!'), true);
+          }
+      } catch (err) {
+          showToast('❌ Lỗi thêm hàng loạt: ' + (err.message || err), true);
+      } finally {
+          if (btn) { btn.disabled = false; btn.innerText = '➕ Thêm tất cả'; }
+      }
+  }
+  window.t4_recAddAllMissingToApp = t4_recAddAllMissingToApp;
+
+  function t4_recCopySummary() {
+      const last = window._t4RecState.lastResult;
+      if (!last) return;
+      const pName = last.partnerName || 'Đối tác';
+      const imgItems = window._t4RecState.parsedItems || [];
+      const imgNet = imgItems.reduce((s, it) => s + (it.direction === 'THU' ? it.amount : -it.amount), 0);
+      const appNet = (last.appItems || []).reduce((s, it) => s + (it.direction === 'THU' ? it.amount : -it.amount), 0);
+      const diffNet = imgNet - appNet;
+
+      const lines = [
+          `📊 ĐỐI SOÁT CÔNG NỢ — ${pName}`,
+          `• Ảnh đối tác (${imgItems.length} khoản): ${t4_recFmtSignedYen(imgNet)}`,
+          `• Sổ của mình (${(last.appItems || []).length} khoản): ${t4_recFmtSignedYen(appNet)}`,
+          `• Chênh lệch: ${t4_recFmtSignedYen(diffNet)}`,
+          `• Đã khớp: ${last.matched.length} khoản`
+      ];
+      if (last.missingInApp.length > 0) {
+          lines.push(`\n⚠️ Có trên ảnh nhưng sổ em chưa ghi (${last.missingInApp.length}):`);
+          last.missingInApp.forEach(it => {
+              lines.push(`  - ${it.date ? it.date + ' | ' : ''}${it.description}: ${it.direction === 'THU' ? '+' : '-'}${it.amount.toLocaleString('en-US')} ¥`);
+          });
+      }
+      if (last.dirMismatched.length > 0) {
+          lines.push(`\n🔁 Khớp số tiền nhưng lệch chiều Thu/Trả (${last.dirMismatched.length}):`);
+          last.dirMismatched.forEach(pair => {
+              lines.push(`  - ${pair.img.description}: ${pair.img.amount.toLocaleString('en-US')} ¥ (Ảnh: ${pair.img.direction}, Sổ em: ${pair.app.direction})`);
+          });
+      }
+      if (last.onlyInApp.length > 0) {
+          lines.push(`\n📌 Có trên sổ em nhưng chưa thấy trên ảnh (${last.onlyInApp.length}):`);
+          last.onlyInApp.forEach(a => {
+              lines.push(`  - ${a.date ? a.date + ' | ' : ''}${a.description}: ${a.direction === 'THU' ? '+' : '-'}${a.amount.toLocaleString('en-US')} ¥`);
+          });
+      }
+      const text = lines.join('\n');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text)
+              .then(() => showToast('📋 Đã copy tóm tắt đối soát!'))
+              .catch(() => prompt('Copy tóm tắt đối soát:', text));
+      } else {
+          prompt('Copy tóm tắt đối soát:', text);
+      }
+  }
+  window.t4_recCopySummary = t4_recCopySummary;
 
 </script>
       </div>
@@ -46525,11 +47338,14 @@ function renderDebtReportTableWithFilters() {
     <div id="modal-export-debt-image" class="modal-overlay hidden" style="z-index: 295;">
       <div class="modal-content rounded-2xl border-t-4 border-indigo-600 max-w-[390px] w-full p-3 shadow-2xl bg-white flex flex-col max-h-[92vh] overflow-hidden">
           <!-- TOP: HEADER -->
-          <div class="flex justify-between items-center border-b border-slate-100 pb-1.5 mb-1.5 shrink-0">
-              <h3 class="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+          <div class="flex justify-between items-center border-b border-slate-100 pb-1.5 mb-1.5 shrink-0 gap-2">
+              <h3 id="rpt-modal-title" class="text-xs font-bold text-slate-800 flex items-center gap-1.5 truncate">
                   <span>📸</span> <span>Báo Cáo Công Nợ Ảnh</span>
               </h3>
-              <button type="button" onclick="closeModal('modal-export-debt-image')" class="text-slate-400 font-bold text-xl cursor-pointer hover:text-slate-600 px-1 leading-none">&times;</button>
+              <div class="flex items-center gap-1 shrink-0">
+                  <button type="button" id="btn-rpt-back-preview" onclick="t4_rptToggleReconcileMode(false)" class="hidden text-[10px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-lg cursor-pointer transition whitespace-nowrap">← Xem Báo Cáo</button>
+                  <button type="button" onclick="t4_rptToggleReconcileMode(false); closeModal('modal-export-debt-image')" class="text-slate-400 font-bold text-xl cursor-pointer hover:text-slate-600 px-1 leading-none">&times;</button>
+              </div>
           </div>
 
           <!-- BỘ LỌC KỲ BÁO CÁO (GỌN GÀNG, GHÉP CHUNG 1 HÀNG) -->
@@ -46629,9 +47445,111 @@ function renderDebtReportTableWithFilters() {
               </div>
           </div>
 
+          <!-- ĐỐI SOÁT BẰNG HÌNH ẢNH (HIỆN KHI BẤM NÚT 🔍 ĐỐI SOÁT) -->
+          <div id="debt-report-reconcile-container" class="hidden flex-1 overflow-y-auto border border-violet-200 rounded-xl p-2 bg-slate-50 scroll-touch custom-scroll min-h-[220px] space-y-2">
+              <div class="bg-white p-2.5 rounded-xl border border-violet-200/80 shadow-2xs space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                          <div class="text-[11px] font-extrabold text-violet-950 truncate">🔍 Đối soát ảnh: <span id="t4-rec-hdr-partner" class="text-indigo-700">---</span></div>
+                          <p class="text-[9.5px] text-slate-500">So với <b id="t4-rec-hdr-count">0</b> khoản đang hiển thị theo bộ lọc phía trên</p>
+                      </div>
+                      <button type="button" onclick="t4_recResetAll()" class="text-[9.5px] font-bold text-slate-500 hover:text-rose-600 bg-slate-100 hover:bg-rose-50 px-2 py-1 rounded-lg transition cursor-pointer shrink-0">🗑️ Xóa</button>
+                  </div>
+
+                  <div>
+                      <label class="block text-[9px] font-bold text-slate-500 uppercase mb-0.5">Ảnh ghi theo sổ của ai?</label>
+                      <select id="t4-rec-perspective" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[10.5px] font-semibold text-slate-700 outline-none focus:border-violet-500 cursor-pointer">
+                          <option value="PARTNER_BOOK">Sổ của đối tác gửi (chị ứng là mình Phải trả)</option>
+                          <option value="ALL_TRA">Toàn bộ ảnh là khoản Mình Phải Trả (-)</option>
+                          <option value="ALL_THU">Toàn bộ ảnh là khoản Mình Phải Thu (+)</option>
+                          <option value="MY_BOOK">Sổ của mình (giữ nguyên dấu + Thu / - Trả)</option>
+                      </select>
+                  </div>
+
+                  <div id="t4-rec-dropzone" onclick="document.getElementById('t4-rec-file-input').click()" class="border-2 border-dashed border-violet-300 hover:border-violet-500 bg-violet-50/40 hover:bg-violet-50/80 rounded-xl p-2.5 text-center cursor-pointer transition">
+                      <input type="file" id="t4-rec-file-input" accept="image/*" multiple class="hidden" onchange="t4_recHandleFiles(this.files)" />
+                      <div class="text-lg leading-none mb-0.5">🖼️</div>
+                      <p class="text-[10.5px] font-bold text-violet-900">Chọn ảnh công nợ đối tác gửi (tối đa 6 ảnh)</p>
+                      <p class="text-[9px] text-slate-500 mt-0.5">Ảnh sổ viết tay, ghi chú, Excel, chat • Có thể dán Ctrl+V</p>
+                  </div>
+
+                  <div id="t4-rec-thumbs" class="hidden flex flex-wrap gap-1.5"></div>
+
+                  <input type="text" id="t4-rec-hint" placeholder="Ghi chú thêm cho AI (tuỳ chọn, vd: cột trái chị ứng, cột phải em ứng...)" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[10.5px] text-slate-700 outline-none focus:border-violet-500" />
+
+                  <button type="button" id="btn-t4-rec-run" onclick="t4_recRunAIParse()" class="w-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 active:scale-[0.99] text-white py-2 rounded-xl text-xs font-extrabold shadow-sm transition cursor-pointer flex items-center justify-center gap-1.5">
+                      <span>🤖</span><span>Đọc Ảnh & Đối Soát Tự Động</span>
+                  </button>
+              </div>
+
+              <!-- KẾT QUẢ ĐỐI SOÁT -->
+              <div id="t4-rec-results" class="hidden space-y-2">
+                  <div class="bg-gradient-to-br from-slate-800 to-indigo-950 text-white p-2.5 rounded-xl shadow-sm space-y-1.5">
+                      <div class="flex items-center justify-between gap-2 border-b border-white/10 pb-1">
+                          <span class="text-[9.5px] font-extrabold uppercase tracking-wider text-indigo-200 truncate">📊 Đối soát: <span id="t4-rec-res-partner" class="text-white">---</span></span>
+                          <span id="t4-rec-res-badge" class="text-[9px] font-black px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 shrink-0">Đang lệch</span>
+                      </div>
+                      <div class="grid grid-cols-3 gap-1 text-center">
+                          <div class="bg-white/10 rounded-lg p-1">
+                              <p class="text-[8px] uppercase text-indigo-200 font-bold">Ảnh (<span id="t4-rec-img-count">0</span>)</p>
+                              <p id="t4-rec-img-net" class="text-[11px] font-black mt-0.5">0 ¥</p>
+                          </div>
+                          <div class="bg-white/10 rounded-lg p-1">
+                              <p class="text-[8px] uppercase text-indigo-200 font-bold">Sổ mình (<span id="t4-rec-app-count">0</span>)</p>
+                              <p id="t4-rec-app-net" class="text-[11px] font-black mt-0.5">0 ¥</p>
+                          </div>
+                          <div class="bg-white/15 rounded-lg p-1 border border-white/20">
+                              <p class="text-[8px] uppercase text-amber-200 font-bold">Chênh lệch</p>
+                              <p id="t4-rec-diff-net" class="text-[11px] font-black mt-0.5 text-amber-300">0 ¥</p>
+                          </div>
+                      </div>
+                      <div id="t4-rec-reported-total-box" class="hidden text-[9.5px] bg-white/10 rounded-lg px-2 py-1 text-indigo-100 leading-snug"></div>
+                      <div class="flex flex-wrap gap-1 pt-0.5">
+                          <button type="button" onclick="t4_recFlipAllDirections()" class="flex-1 bg-white/15 hover:bg-white/25 text-white text-[9.5px] font-bold py-1 px-1.5 rounded-lg transition cursor-pointer whitespace-nowrap">🔄 Đảo chiều ảnh</button>
+                          <button type="button" onclick="t4_recAddManualRow()" class="bg-white/15 hover:bg-white/25 text-white text-[9.5px] font-bold py-1 px-2 rounded-lg transition cursor-pointer whitespace-nowrap">➕ Dòng</button>
+                          <button type="button" onclick="t4_recCopySummary()" class="bg-emerald-500 hover:bg-emerald-600 text-white text-[9.5px] font-extrabold py-1 px-2 rounded-lg transition cursor-pointer whitespace-nowrap">📋 Copy</button>
+                      </div>
+                  </div>
+
+                  <!-- THIẾU TRÊN SỔ MÌNH -->
+                  <div id="t4-rec-sec-missing" class="bg-white rounded-xl border border-rose-200 shadow-2xs overflow-hidden">
+                      <div class="bg-rose-50 px-2.5 py-1.5 border-b border-rose-100 flex items-center justify-between gap-2">
+                          <span class="text-[10.5px] font-extrabold text-rose-800">⚠️ Trên ảnh — Thiếu sổ mình (<span id="t4-rec-missing-count">0</span>)</span>
+                          <button type="button" id="btn-t4-rec-add-all" onclick="t4_recAddAllMissingToApp()" class="hidden bg-rose-600 hover:bg-rose-700 active:scale-95 text-white text-[9.5px] font-bold px-2 py-0.5 rounded-md shadow-2xs transition cursor-pointer whitespace-nowrap">➕ Thêm tất cả</button>
+                      </div>
+                      <div id="t4-rec-missing-list" class="divide-y divide-slate-100 p-1.5 space-y-1.5"></div>
+                  </div>
+
+                  <!-- LỆCH CHIỀU -->
+                  <div id="t4-rec-sec-dirmismatch" class="hidden bg-white rounded-xl border border-amber-300 shadow-2xs overflow-hidden">
+                      <div class="bg-amber-50 px-2.5 py-1.5 border-b border-amber-200">
+                          <span class="text-[10.5px] font-extrabold text-amber-900">🔁 Khớp tiền — Lệch chiều Thu/Trả (<span id="t4-rec-dirmismatch-count">0</span>)</span>
+                      </div>
+                      <div id="t4-rec-dirmismatch-list" class="divide-y divide-amber-100 p-1.5 space-y-1.5"></div>
+                  </div>
+
+                  <!-- CHỈ CÓ TRÊN SỔ MÌNH -->
+                  <div id="t4-rec-sec-onlyapp" class="bg-white rounded-xl border border-indigo-200 shadow-2xs overflow-hidden">
+                      <div class="bg-indigo-50 px-2.5 py-1.5 border-b border-indigo-100">
+                          <span class="text-[10.5px] font-extrabold text-indigo-900">📌 Trên sổ mình — Chưa thấy trên ảnh (<span id="t4-rec-onlyapp-count">0</span>)</span>
+                      </div>
+                      <div id="t4-rec-onlyapp-list" class="divide-y divide-slate-100 p-1.5 space-y-1"></div>
+                  </div>
+
+                  <!-- ĐÃ KHỚP -->
+                  <div id="t4-rec-sec-matched" class="bg-white rounded-xl border border-emerald-200 shadow-2xs overflow-hidden">
+                      <button type="button" onclick="document.getElementById('t4-rec-matched-list').classList.toggle('hidden')" class="w-full bg-emerald-50 hover:bg-emerald-100/70 px-2.5 py-1.5 border-b border-emerald-100 flex items-center justify-between gap-2 cursor-pointer transition">
+                          <span class="text-[10.5px] font-extrabold text-emerald-800">✅ Đã khớp (<span id="t4-rec-matched-count">0</span>)</span>
+                          <span class="text-[9.5px] font-bold text-emerald-700">Thu gọn / Mở ▾</span>
+                      </button>
+                      <div id="t4-rec-matched-list" class="divide-y divide-slate-100 p-1.5 space-y-1"></div>
+                  </div>
+              </div>
+          </div>
+
           <div id="rpt-accompanying-msg-text" class="hidden"></div>
 
-          <!-- BOTTOM ACTION BUTTONS: HÀNG 1 CHIA SẺ, HÀNG 2 THANH TOÁN / CHỐT MỐC -->
+          <!-- BOTTOM ACTION BUTTONS: HÀNG 1 CHIA SẺ, HÀNG 2 THANH TOÁN / ĐỐI SOÁT / CHỐT MỐC -->
           <div class="pt-2 shrink-0 border-t border-slate-100 bg-white space-y-1.5">
               <div class="flex gap-1.5">
                   <button type="button" onclick="copyDebtReportImageToClipboard()" id="btn-copy-rpt-img" class="flex-1 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-xl font-bold shadow-xs transition cursor-pointer text-xs flex items-center justify-center gap-1">
@@ -46645,14 +47563,28 @@ function renderDebtReportTableWithFilters() {
                   </button>
               </div>
               <div id="rpt-action-settle-row" class="flex gap-1.5">
-                  <button type="button" onclick="payDebtsFromReport()" id="btn-rpt-pay" class="flex-[1.2] py-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl font-extrabold shadow-sm transition cursor-pointer text-xs flex items-center justify-center gap-1" title="Thanh toán / tất toán toàn bộ các khoản nợ đang chọn trong báo cáo này">
+                  <button type="button" onclick="payDebtsFromReport()" id="btn-rpt-pay" class="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl font-extrabold shadow-sm transition cursor-pointer text-[11px] flex items-center justify-center gap-1 whitespace-nowrap" title="Thanh toán / tất toán toàn bộ các khoản nợ đang chọn trong báo cáo này">
                       <span>💰</span> <span>Thanh Toán</span>
                   </button>
-                  <button type="button" onclick="confirmCheckpointFromReport()" id="btn-rpt-checkpoint" class="flex-1 py-1.5 bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 rounded-xl font-black shadow-sm transition cursor-pointer text-xs flex items-center justify-center gap-1 ring-1 ring-amber-300" title="Chốt mốc đối soát không phát sinh dòng tiền, tạo mốc nợ cho kỳ sau">
+                  <button type="button" onclick="t4_rptToggleReconcileMode()" id="btn-rpt-reconcile" class="flex-1 py-1.5 bg-violet-600 hover:bg-violet-700 active:scale-95 text-white rounded-xl font-extrabold shadow-sm transition cursor-pointer text-[11px] flex items-center justify-center gap-1 whitespace-nowrap" title="Tải ảnh sổ công nợ đối tác gửi để AI tự đọc & đối soát">
+                      <span>🔍</span> <span>Đối Soát</span>
+                  </button>
+                  <button type="button" onclick="confirmCheckpointFromReport()" id="btn-rpt-checkpoint" class="flex-1 py-1.5 bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 rounded-xl font-black shadow-sm transition cursor-pointer text-[11px] flex items-center justify-center gap-1 ring-1 ring-amber-300 whitespace-nowrap" title="Chốt mốc đối soát không phát sinh dòng tiền, tạo mốc nợ cho kỳ sau">
                       <span>📌</span> <span>Chốt Mốc</span>
                   </button>
               </div>
           </div>
+      </div>
+    </div>
+
+    <!-- MODAL ZOOM ẢNH ĐỐI SOÁT -->
+    <div id="modal-t4-rec-zoom" class="modal-overlay hidden" style="z-index: 325;" onclick="if(event.target===this) closeModal('modal-t4-rec-zoom')">
+      <div class="bg-slate-950/95 rounded-2xl p-2 max-w-[95vw] max-h-[90vh] flex flex-col items-center gap-2 shadow-2xl border border-white/15">
+        <div class="w-full flex justify-between items-center px-2 pt-1">
+          <span id="t4-rec-zoom-title" class="text-xs font-bold text-white truncate">Xem ảnh gốc</span>
+          <button type="button" onclick="closeModal('modal-t4-rec-zoom')" class="text-white/80 hover:text-white text-lg font-bold px-2 cursor-pointer">&times;</button>
+        </div>
+        <img id="t4-rec-zoom-img" src="" alt="Ảnh công nợ" class="max-w-full max-h-[80vh] object-contain rounded-xl" />
       </div>
     </div>
 
