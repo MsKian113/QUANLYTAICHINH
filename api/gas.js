@@ -5636,8 +5636,8 @@ async function attachWalletCheckpointMetaHelper(sql, walletList, prefetchedMeta 
       const isCreditW = String(w.type || '').toUpperCase() === 'CREDIT';
       const totalDebtW = Math.max(0, Math.round(Number(w.debt || 0)));
       let curMonthDebt = Math.max(0, Math.round(Number(rawCm || 0)));
-      if (isCreditW) {
-        curMonthDebt = Math.min(curMonthDebt, totalDebtW);
+      if (isCreditW && totalDebtW === 0) {
+        curMonthDebt = 0;
       }
       return {
         ...w,
