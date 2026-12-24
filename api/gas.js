@@ -2442,7 +2442,7 @@ async function findWalletByOrderName(sql, walletRef, preferredType = '') {
   const { walletId, walletName, preferredType: prefType } = parseWalletRef(walletRef, preferredType);
   if (walletId) {
     const byIdRows = await sql`
-      SELECT id, name, type, current_balance, initial_balance, credit_limit, debt, preorder
+      SELECT id, name, type, current_balance, initial_balance, credit_limit, debt, preorder, closing_date, due_date
       FROM wallets
       WHERE CAST(id AS TEXT) = ${walletId}
       LIMIT 1
@@ -2454,7 +2454,7 @@ async function findWalletByOrderName(sql, walletRef, preferredType = '') {
 
   // Thử khớp trực tiếp nếu chuỗi truyền vào chính là ID ví
   const directIdRows = await sql`
-    SELECT id, name, type, current_balance, initial_balance, credit_limit, debt, preorder
+    SELECT id, name, type, current_balance, initial_balance, credit_limit, debt, preorder, closing_date, due_date
     FROM wallets
     WHERE LOWER(CAST(id AS TEXT)) = ${clean.toLowerCase()}
     LIMIT 1
@@ -2463,7 +2463,7 @@ async function findWalletByOrderName(sql, walletRef, preferredType = '') {
 
   const cleanLow = clean.toLowerCase();
   const rows = await sql`
-    SELECT id, name, type, current_balance, initial_balance, credit_limit, debt, preorder
+    SELECT id, name, type, current_balance, initial_balance, credit_limit, debt, preorder, closing_date, due_date
     FROM wallets
     WHERE LOWER(TRIM(name)) = ${cleanLow}
     ORDER BY
@@ -3137,7 +3137,8 @@ function normalizeStatementDateIso(rawStmtDate) {
 }
 
 function getCardDefaultPaymentStatementMonth(txDateStr, closingDateVal) {
-  const dStr = /^\d{4}-\d{2}/.test(txDateStr) ? txDateStr : new Date().toISOString().slice(0, 10);
+  const normYmd = (typeof normalizeDateToYMD === 'function') ? normalizeDateToYMD(txDateStr) : '';
+  const dStr = normYmd || (/^\d{4}-\d{2}/.test(String(txDateStr || '')) ? String(txDateStr) : new Date().toISOString().slice(0, 10));
   const p = dStr.split('T')[0].split(/[-/]/);
   if (p.length < 3) return dStr.slice(0, 7);
   const y = parseInt(p[0], 10);
@@ -18476,8 +18477,9 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           const targetWRef = { walletId: String(targetW.id), walletName: String(targetW.name) };
           const moveAmount = reqSplitAmt > 0 ? Math.min(origTotal, reqSplitAmt) : origTotal;
           const isFullMove = (moveAmount >= origTotal) || (origQty > 1 && reqSplitQty >= origQty);
-          const targetStmtDate = targetIsCredit ? (getCardDefaultPaymentStatementMonth(orig.date, targetW.closing_date) + '-01') : '';
-          matchedAppDate = formatYMDToDDMMYYYY(orig.date);
+          const effectiveDate = normalizeDateToYMD(bankEntry?.ymd || bankEntry?.date) || normalizeDateToYMD(orig.date) || orig.date;
+          const targetStmtDate = targetIsCredit ? (getCardDefaultPaymentStatementMonth(effectiveDate, targetW.closing_date) + '-01') : '';
+          matchedAppDate = formatYMDToDDMMYYYY(effectiveDate);
           matchedAppAmt = moveAmount;
 
           if (isFullMove) {
@@ -18506,7 +18508,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
             `.catch(() => []);
             if (!ledUpdated || ledUpdated.length === 0) {
               await upsertWalletLedgerEntry(sql, {
-                date: orig.date,
+                date: effectiveDate,
                 statementDate: targetStmtDate,
                 walletId: String(targetW.id),
                 walletName: String(targetW.name),
@@ -18565,7 +18567,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
                 inventory_remaining, wallet_id, wallet_name, status, note, order_status,
                 shop, shop_id, account, account_id, statement_date, is_deleted
               ) VALUES (
-                ${newId}, ${orig.date}, ${orig.warehouse || ''}, ${orig.warehouse_id || ''},
+                ${newId}, ${effectiveDate}, ${orig.warehouse || ''}, ${orig.warehouse_id || ''},
                 ${orig.product_name || ''}, ${moveQty}, ${moveUnitPrice}, ${moveAmount},
                 ${moveRem}, ${String(targetW.id)}, ${String(targetW.name)}, ${orig.status || 'HOAN_TAT'},
                 ${splitNote}, ${orig.order_status || 'DA_NHAP'},
@@ -18575,7 +18577,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
             `;
 
             await upsertWalletLedgerEntry(sql, {
-              date: orig.date,
+              date: effectiveDate,
               statementDate: targetStmtDate,
               walletId: String(targetW.id),
               walletName: String(targetW.name),

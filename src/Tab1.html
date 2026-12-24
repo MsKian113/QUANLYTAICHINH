@@ -16092,6 +16092,10 @@ Ví dụ:
                 if (window.t1_statementCache) {
                     window.t1_statementCache = {};
                 }
+                try {
+                    Object.keys(localStorage).forEach(k => { if (k.startsWith('T1_STMT_V35_')) localStorage.removeItem(k); });
+                    Object.keys(sessionStorage).forEach(k => { if (k.startsWith('T1_STMT_V35_')) sessionStorage.removeItem(k); });
+                } catch (_) {}
                 if (window.rec_lastResult) {
                     const matchedSet = new Set(Array.isArray(st.bankItems) && st.bankItems.length > 0 ? st.bankItems : [st.bankItem]);
                     window.rec_lastResult.missingInApp = (window.rec_lastResult.missingInApp || []).filter(b => !matchedSet.has(b));
