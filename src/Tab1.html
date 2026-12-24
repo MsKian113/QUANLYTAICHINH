@@ -14336,17 +14336,24 @@ Ví dụ:
                 ? Number(window.rec_currentParsedEntries.statementClosingBalance)
                 : appBal);
 
-        // Tìm ngày giao dịch mới nhất từ danh sách khớp hoặc danh sách sao kê
-        let latestDate = '';
+        // Ngày chốt mặc định là NGÀY HÔM NAY (giờ máy người dùng); nếu sao kê có giao dịch mới hơn hôm nay mới lấy ngày đó
+        const nowLocal = new Date();
+        const todayStr = `${String(nowLocal.getDate()).padStart(2, '0')}/${String(nowLocal.getMonth() + 1).padStart(2, '0')}/${nowLocal.getFullYear()}`;
+        const todayTs = new Date(nowLocal.getFullYear(), nowLocal.getMonth(), nowLocal.getDate()).getTime();
+        let stmtLatest = '';
         if (res && Array.isArray(res.matched) && res.matched.length > 0) {
-            latestDate = getLatestDateFromBankEntries(res.matched.map(m => m.bank || {}));
+            stmtLatest = getLatestDateFromBankEntries(res.matched.map(m => m.bank || {}));
         }
-        if (!latestDate && res && Array.isArray(res.missingInApp) && res.missingInApp.length > 0) {
-            latestDate = getLatestDateFromBankEntries(res.missingInApp);
+        if (!stmtLatest && res && Array.isArray(res.missingInApp) && res.missingInApp.length > 0) {
+            stmtLatest = getLatestDateFromBankEntries(res.missingInApp);
         }
-        if (!latestDate) {
-            const now = new Date();
-            latestDate = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+        let latestDate = todayStr;
+        if (stmtLatest) {
+            const dp = parseTxDateParts(stmtLatest);
+            if (dp.year && dp.month && dp.day) {
+                const stmtTs = new Date(dp.year, dp.month - 1, dp.day).getTime();
+                if (stmtTs > todayTs) latestDate = stmtLatest;
+            }
         }
 
         const recMatched = (res && Array.isArray(res.matched)) ? res.matched : [];

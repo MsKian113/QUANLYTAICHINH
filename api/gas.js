@@ -16062,7 +16062,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           ? Number(payload.actualBalance ?? payload.currentBalance ?? payload.newBalance ?? payload.balance ?? 0)
           : Number(w?.current_balance || 0);
 
-        const cpYmd = normalizeDateToYMD(payload.checkpointDate || new Date()) || new Date().toISOString().slice(0, 10);
+        const todayJstYmd = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+        const cpYmd = normalizeDateToYMD(payload.checkpointDate) || todayJstYmd;
         const cpDateStr = formatYMDToDDMMYYYY(cpYmd);
         const cpRef = 'CP_' + cpYmd.replace(/-/g, '') + '_' + String(Date.now()).slice(-4);
 
@@ -17604,11 +17605,16 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         const unreconciledBank = [];
         for (const b of bankEntries) {
           let consumed = false;
+          let matchedPrevRec = null;
           if ((recSigCounts.get(b.sig) || 0) > 0) {
             recSigCounts.set(b.sig, recSigCounts.get(b.sig) - 1);
+            matchedPrevRec = recNormSigList.find(r => !r.used && r.rawSig === b.sig) || null;
+            if (matchedPrevRec) matchedPrevRec.used = true;
             consumed = true;
           } else if (b.baseSig !== b.sig && (recSigCounts.get(b.baseSig) || 0) > 0) {
             recSigCounts.set(b.baseSig, recSigCounts.get(b.baseSig) - 1);
+            matchedPrevRec = recNormSigList.find(r => !r.used && r.rawSig === b.baseSig) || null;
+            if (matchedPrevRec) matchedPrevRec.used = true;
             consumed = true;
           }
 
@@ -17627,6 +17633,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
             });
             if (foundRec) {
               foundRec.used = true;
+              matchedPrevRec = foundRec;
               consumed = true;
             }
           }
@@ -17638,7 +17645,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               amount: b.amount,
               type: b.type,
               note: b.note,
-              sig: b.sig
+              sig: b.sig,
+              _prevAppTxId: matchedPrevRec ? String(matchedPrevRec.appTxId || '').trim() : ''
             });
           } else {
             unreconciledBank.push(b);
@@ -17779,6 +17787,72 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           });
         }
         const missingInAppCandidates = rawMissingInApp.filter((_, idx) => !autoOffsetIdx.has(idx));
+
+        // Nếu 1 giao dịch App vẫn chưa khớp, nhưng trên sao kê hiện tại CÓ dòng trùng số tiền + loại + ngày
+        // mà dòng đó bị đánh dấu "đã khớp đợt trước" bằng ID rỗng / SKIP_MATCHED / CREATE_FROM_TEMP / giao dịch đã xóa
+        // -> tự động ghép khớp luôn thay vì báo sai "Chỉ có trên App - Chưa có trên Sao kê"!
+        const liveHistoryIds = new Set();
+        (fullHistory || []).forEach(h => {
+          if (h.id) liveHistoryIds.add(String(h.id).trim());
+          if (h.sourceId) liveHistoryIds.add(String(h.sourceId).trim());
+          if (h.paymentGroupId) liveHistoryIds.add(String(h.paymentGroupId).trim());
+        });
+        const usedAlreadyRecIdx = new Set();
+        appItems.forEach((a, aIdx) => {
+          if (matchedAppIdx.has(aIdx)) return;
+          let bestIdx = -1;
+          let bestDiff = 999;
+          alreadyReconciled.forEach((b, arIdx) => {
+            if (usedAlreadyRecIdx.has(arIdx)) return;
+            if (b.type !== a.type) return;
+            if (Math.abs(b.amount - a.amount) > 1) return;
+            const prevId = String(b._prevAppTxId || '').trim();
+            const isPlaceholderOrOrphan = !prevId
+              || ['SKIP_MATCHED', 'CREATE_FROM_TEMP', 'AUTO_SKIP'].includes(prevId)
+              || !prevId.split(',').some(pid => liveHistoryIds.has(pid.trim()));
+            if (!isPlaceholderOrOrphan) return;
+            const bTs = parseRecTs(b.ymd || b.date);
+            let dayDiff = 999;
+            if (bTs && a._ts1) dayDiff = Math.min(dayDiff, Math.abs(Math.round((bTs - a._ts1) / DAY_MS)));
+            if (bTs && a._ts2) dayDiff = Math.min(dayDiff, Math.abs(Math.round((bTs - a._ts2) / DAY_MS)));
+            if (!bTs || (!a._ts1 && !a._ts2)) dayDiff = 0;
+            if (dayDiff <= 7 && dayDiff < bestDiff) {
+              bestDiff = dayDiff;
+              bestIdx = arIdx;
+            }
+          });
+          if (bestIdx >= 0) {
+            usedAlreadyRecIdx.add(bestIdx);
+            matchedAppIdx.add(aIdx);
+            const b = alreadyReconciled[bestIdx];
+            matched.push({
+              matchType: bestDiff === 0 ? 'EXACT' : 'FUZZY_DATE',
+              status: 'MATCHED',
+              bank: { date: b.date, ymd: b.ymd, amount: b.amount, type: b.type, note: b.note, sig: b.sig },
+              app: {
+                id: a.id,
+                date: a.date,
+                ymd: a.ymd,
+                amount: a.amount,
+                type: a.type,
+                note: a.note,
+                module: a.module,
+                isPreorder: a.isPreorder,
+                paymentGroupId: a.paymentGroupId || '',
+                sourceModule: a.sourceModule || '',
+                sourceId: a.sourceId || '',
+                groupItems: a.groupItems || null,
+                groupSummary: a.groupSummary || null
+              }
+            });
+          }
+        });
+        if (usedAlreadyRecIdx.size > 0) {
+          for (let i = alreadyReconciled.length - 1; i >= 0; i--) {
+            if (usedAlreadyRecIdx.has(i)) alreadyReconciled.splice(i, 1);
+          }
+        }
+
         const missingInBank = appItems
           .filter((_, idx) => !matchedAppIdx.has(idx))
           .map(a => ({
