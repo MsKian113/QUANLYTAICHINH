@@ -976,6 +976,7 @@ Ví dụ:
             </span>
             <span id="mc-app-total" class="font-mono font-black text-blue-700 text-xs">0 ¥</span>
           </div>
+          <input type="text" id="mc-app-search" oninput="renderCombineAppList()" placeholder="🔍 Tìm khoản App (tên, ngày, số tiền)..." class="w-full mb-1.5 bg-white border border-blue-200 rounded-lg px-2.5 py-1 text-[11px] font-medium text-slate-700 outline-none focus:border-blue-400 transition" />
           <div id="mc-app-list" class="space-y-1 max-h-28 overflow-y-auto pr-1"></div>
         </div>
 
@@ -987,6 +988,7 @@ Ví dụ:
             </span>
             <span class="text-[10px] text-slate-500 font-semibold">(Có thể tick 1 hoặc nhiều dòng)</span>
           </div>
+          <input type="text" id="mc-bank-search" oninput="renderCombineBankList()" placeholder="🔍 Tìm dòng sao kê (nội dung, ngày, số tiền)..." class="w-full mb-1.5 bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-[11px] font-medium text-slate-700 outline-none focus:border-amber-400 transition" />
           <div id="mc-bank-list" class="space-y-1.5 max-h-48 overflow-y-auto pr-1"></div>
         </div>
 
@@ -15409,19 +15411,46 @@ Ví dụ:
             window.rec_selectedCombineBankIndices.clear();
         }
 
+        const appSearchEl = document.getElementById('mc-app-search');
+        const bankSearchEl = document.getElementById('mc-bank-search');
+        if (appSearchEl) appSearchEl.value = '';
+        if (bankSearchEl) bankSearchEl.value = '';
+
         renderCombineAppList(appMissing);
         renderCombineBankList(bankMissing);
         updateCombineSummary(appMissing, bankMissing);
         openModal('modal-manual-combine');
     }
 
+    function _mcMatchesQuery(q, dateVal, noteVal, amtVal, extraVal) {
+        if (!q) return true;
+        const qNorm = q.toLowerCase();
+        const qDigits = qNorm.replace(/[,.\s¥￥]/g, '');
+        const dStr = `${fmtVnDate(dateVal)} ${String(dateVal || '')}`.toLowerCase();
+        const nStr = `${String(noteVal || '')} ${String(extraVal || '')}`.toLowerCase();
+        const aRaw = String(Math.round(Math.abs(Number(amtVal) || 0)));
+        const aFmt = Number(Math.abs(Number(amtVal) || 0)).toLocaleString().toLowerCase();
+        if (dStr.includes(qNorm) || nStr.includes(qNorm) || aRaw.includes(qNorm) || aFmt.includes(qNorm)) return true;
+        if (qDigits && /^\d+$/.test(qDigits) && aRaw.includes(qDigits)) return true;
+        return false;
+    }
+
     function renderCombineAppList(appMissing) {
         const appListEl = document.getElementById('mc-app-list');
         if (!appListEl) return;
+        const list = Array.isArray(appMissing) ? appMissing : ((window.rec_lastResult && window.rec_lastResult.missingInBank) || []);
+        const q = String(document.getElementById('mc-app-search')?.value || '').trim();
 
         // Đưa các khoản đang được tick lên đầu để dễ nhìn
-        const sorted = appMissing.map((a, i) => ({ a, i, checked: window.rec_selectedMissingBankIds.has(String(a.id)) }));
+        const sorted = list
+            .map((a, i) => ({ a, i, checked: window.rec_selectedMissingBankIds.has(String(a.id)) }))
+            .filter(({ a }) => _mcMatchesQuery(q, a.date, a.note, a.amount, a.module));
         sorted.sort((x, y) => (y.checked ? 1 : 0) - (x.checked ? 1 : 0) || x.i - y.i);
+
+        if (sorted.length === 0) {
+            appListEl.innerHTML = `<div class="text-center py-3 text-[11px] text-slate-400 italic">Không tìm thấy khoản App nào khớp "${escapeHtml(q)}"</div>`;
+            return;
+        }
 
         appListEl.innerHTML = sorted.map(({ a, checked }) => `
             <label class="flex items-start gap-2 p-1.5 rounded-lg border transition cursor-pointer ${checked ? 'bg-blue-50 border-blue-400 shadow-2xs' : 'bg-white border-slate-200 hover:bg-slate-50'} text-[11px]">
@@ -15462,9 +15491,18 @@ Ví dụ:
     function renderCombineBankList(bankMissing) {
         const bankListEl = document.getElementById('mc-bank-list');
         if (!bankListEl) return;
+        const list = Array.isArray(bankMissing) ? bankMissing : ((window.rec_lastResult && window.rec_lastResult.missingInApp) || []);
+        const q = String(document.getElementById('mc-bank-search')?.value || '').trim();
 
-        const sorted = bankMissing.map((b, idx) => ({ b, idx, checked: window.rec_selectedCombineBankIndices.has(idx) }));
+        const sorted = list
+            .map((b, idx) => ({ b, idx, checked: window.rec_selectedCombineBankIndices.has(idx) }))
+            .filter(({ b }) => _mcMatchesQuery(q, b.date, b.note, b.amount, ''));
         sorted.sort((x, y) => (y.checked ? 1 : 0) - (x.checked ? 1 : 0) || x.idx - y.idx);
+
+        if (sorted.length === 0) {
+            bankListEl.innerHTML = `<div class="text-center py-3 text-[11px] text-slate-400 italic">Không tìm thấy dòng sao kê nào khớp "${escapeHtml(q)}"</div>`;
+            return;
+        }
 
         bankListEl.innerHTML = sorted.map(({ b, idx, checked }) => {
             return `
