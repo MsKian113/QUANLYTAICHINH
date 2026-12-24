@@ -1573,7 +1573,7 @@ Ví dụ:
         </div>
         <div id="edit-st-stmt-wrap" class="hidden">
           <label class="block text-[9px] font-bold text-indigo-700 uppercase mb-0.5">📅 Kỳ Sao Kê (Tháng Trừ Tiền Thẻ)</label>
-          <input type="month" id="edit-st-statement-date" class="w-full bg-indigo-50 border border-indigo-200 text-indigo-900 rounded-lg px-2 py-1 text-xs font-bold outline-none focus:ring-1 focus:ring-indigo-400 cursor-pointer" />
+          <select id="edit-st-statement-date" class="w-full bg-indigo-50 border border-indigo-200 text-indigo-900 rounded-lg px-2 py-1.5 text-xs font-bold outline-none focus:ring-1 focus:ring-indigo-400 cursor-pointer"></select>
         </div>
         <div>
           <label class="block text-[9px] font-bold text-slate-500 uppercase mb-0.5">Số Tiền (¥)</label>
@@ -9015,6 +9015,21 @@ Ví dụ:
                     if (dp.year && dp.month) {
                         curYm = `${dp.year}-${String(dp.month).padStart(2, '0')}`;
                     }
+                    const baseYear = dp.year || new Date().getFullYear();
+                    const startY = Math.min(baseYear - 1, 2025);
+                    const endY = Math.max(baseYear + 2, 2028);
+                    const opts = [];
+                    for (let y = startY; y <= endY; y++) {
+                        for (let m = 1; m <= 12; m++) {
+                            const ym = `${y}-${String(m).padStart(2, '0')}`;
+                            opts.push(`<option value="${ym}">Tháng ${m} / ${y}</option>`);
+                        }
+                    }
+                    if (curYm && !opts.some(o => o.includes(`value="${curYm}"`))) {
+                        const [cy, cm] = curYm.split('-');
+                        opts.unshift(`<option value="${curYm}">Tháng ${parseInt(cm, 10)} / ${cy}</option>`);
+                    }
+                    stmtInput.innerHTML = opts.join('');
                     stmtInput.value = curYm;
                 }
             } else {
