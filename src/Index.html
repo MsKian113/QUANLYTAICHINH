@@ -2116,6 +2116,7 @@
         const el = (typeof target === 'string') ? document.getElementById(target) : target;
         if (!el) return;
         let val = String(el.value || '').trim();
+        if (/^-?[\d,]+$/.test(val)) val = val.replace(/,/g, '');
         if (!val || val === '0') {
             val = '1' + '0'.repeat(count);
         } else {
@@ -2132,6 +2133,75 @@
         } catch(e) {}
         el.focus();
     };
+
+    // Tự động thêm dấu phẩy (,) phân cách hàng nghìn cho tất cả ô nhập số tiền dạng text
+    // Giữ nguyên biểu thức toán học (+, -, *, /, (, ), k, m, .) để không ảnh hưởng tính toán nhanh
+    (function initGlobalMoneyCommaFormatter() {
+        if (window._globalMoneyCommaFormatterReady) return;
+        window._globalMoneyCommaFormatterReady = true;
+
+        function isMoneyInputEl(el) {
+            if (!el || el.tagName !== 'INPUT') return false;
+            const t = (el.type || 'text').toLowerCase();
+            if (t !== 'text' && t !== 'tel') return false;
+            if (el.dataset && el.dataset.noMoneyFormat === 'true') return false;
+            if (el.dataset && el.dataset.moneyFormat === 'true') return true;
+            const id = String(el.id || '').toLowerCase();
+            const cls = String(el.className || '').toLowerCase();
+            const ph = String(el.placeholder || '').toLowerCase();
+            const key = id + ' ' + cls;
+            // Loại trừ các ô không phải tiền
+            if (/(date|ngay|time|note|noidung|ghichu|name|ten|search|tim|qty|quantity|soluong|count|rate|percent|pct|day|month|year|card-number|cvv|exp|pass|mail|phone|user|code|sku|link|url|hint|partner|wallet|nguon|source|shop|acc|hu|jar)/.test(id)) {
+                return false;
+            }
+            if (/(amount|sotien|price|dongia|gia|balance|sodu|bal|limit|hanmuc|cost|fee|phi|total|tong|tien|pay|settle|debt|no-amt|mp-row-amt)/.test(key)) {
+                return true;
+            }
+            if (ph.includes('¥') || ph.includes('50k') || ph.includes('số tiền') || ph.includes('nhập số tiền') || ph.includes('giá')) {
+                return true;
+            }
+            return false;
+        }
+
+        function formatMoneyInputEl(el) {
+            if (!isMoneyInputEl(el)) return;
+            const raw = String(el.value || '');
+            if (!raw) return;
+            // Chỉ format khi là số thuần (có thể có dấu - ở đầu và dấu , sẵn); nếu đang gõ phép tính thì bỏ qua
+            if (!/^-?[\d,]+$/.test(raw)) return;
+            const isNeg = raw.startsWith('-');
+            const digitsOnly = raw.replace(/[^\d]/g, '');
+            if (!digitsOnly) return;
+            // Giữ số 0 đầu nếu chỉ là "0", ngược lại bỏ 0 thừa ở đầu (trừ khi toàn 0)
+            const cleaned = digitsOnly.replace(/^0+(?=\d)/, '');
+            const formatted = (isNeg ? '-' : '') + cleaned.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+            if (formatted === raw) return;
+
+            const prevPos = el.selectionStart;
+            let digitsBeforeCaret = 0;
+            if (typeof prevPos === 'number') {
+                for (let i = 0; i < prevPos; i++) {
+                    if (/\d/.test(raw[i])) digitsBeforeCaret++;
+                }
+            }
+            el.value = formatted;
+            if (typeof prevPos === 'number') {
+                let newPos = isNeg && prevPos > 0 ? 1 : 0;
+                let seenDigits = 0;
+                for (let i = newPos; i < formatted.length; i++) {
+                    if (seenDigits >= digitsBeforeCaret) break;
+                    if (/\d/.test(formatted[i])) seenDigits++;
+                    newPos = i + 1;
+                }
+                try { el.setSelectionRange(newPos, newPos); } catch(e) {}
+            }
+        }
+
+        window.formatMoneyInputWithCommas = formatMoneyInputEl;
+        document.addEventListener('input', function(e) {
+            if (e && e.target) formatMoneyInputEl(e.target);
+        }, true);
+    })();
 
     document.addEventListener("DOMContentLoaded", function() {
         relocateAllModals();

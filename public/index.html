@@ -2167,6 +2167,7 @@
         const el = (typeof target === 'string') ? document.getElementById(target) : target;
         if (!el) return;
         let val = String(el.value || '').trim();
+        if (/^-?[\d,]+$/.test(val)) val = val.replace(/,/g, '');
         if (!val || val === '0') {
             val = '1' + '0'.repeat(count);
         } else {
@@ -2183,6 +2184,75 @@
         } catch(e) {}
         el.focus();
     };
+
+    // Tự động thêm dấu phẩy (,) phân cách hàng nghìn cho tất cả ô nhập số tiền dạng text
+    // Giữ nguyên biểu thức toán học (+, -, *, /, (, ), k, m, .) để không ảnh hưởng tính toán nhanh
+    (function initGlobalMoneyCommaFormatter() {
+        if (window._globalMoneyCommaFormatterReady) return;
+        window._globalMoneyCommaFormatterReady = true;
+
+        function isMoneyInputEl(el) {
+            if (!el || el.tagName !== 'INPUT') return false;
+            const t = (el.type || 'text').toLowerCase();
+            if (t !== 'text' && t !== 'tel') return false;
+            if (el.dataset && el.dataset.noMoneyFormat === 'true') return false;
+            if (el.dataset && el.dataset.moneyFormat === 'true') return true;
+            const id = String(el.id || '').toLowerCase();
+            const cls = String(el.className || '').toLowerCase();
+            const ph = String(el.placeholder || '').toLowerCase();
+            const key = id + ' ' + cls;
+            // Loại trừ các ô không phải tiền
+            if (/(date|ngay|time|note|noidung|ghichu|name|ten|search|tim|qty|quantity|soluong|count|rate|percent|pct|day|month|year|card-number|cvv|exp|pass|mail|phone|user|code|sku|link|url|hint|partner|wallet|nguon|source|shop|acc|hu|jar)/.test(id)) {
+                return false;
+            }
+            if (/(amount|sotien|price|dongia|gia|balance|sodu|bal|limit|hanmuc|cost|fee|phi|total|tong|tien|pay|settle|debt|no-amt|mp-row-amt)/.test(key)) {
+                return true;
+            }
+            if (ph.includes('¥') || ph.includes('50k') || ph.includes('số tiền') || ph.includes('nhập số tiền') || ph.includes('giá')) {
+                return true;
+            }
+            return false;
+        }
+
+        function formatMoneyInputEl(el) {
+            if (!isMoneyInputEl(el)) return;
+            const raw = String(el.value || '');
+            if (!raw) return;
+            // Chỉ format khi là số thuần (có thể có dấu - ở đầu và dấu , sẵn); nếu đang gõ phép tính thì bỏ qua
+            if (!/^-?[\d,]+$/.test(raw)) return;
+            const isNeg = raw.startsWith('-');
+            const digitsOnly = raw.replace(/[^\d]/g, '');
+            if (!digitsOnly) return;
+            // Giữ số 0 đầu nếu chỉ là "0", ngược lại bỏ 0 thừa ở đầu (trừ khi toàn 0)
+            const cleaned = digitsOnly.replace(/^0+(?=\d)/, '');
+            const formatted = (isNeg ? '-' : '') + cleaned.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+            if (formatted === raw) return;
+
+            const prevPos = el.selectionStart;
+            let digitsBeforeCaret = 0;
+            if (typeof prevPos === 'number') {
+                for (let i = 0; i < prevPos; i++) {
+                    if (/\d/.test(raw[i])) digitsBeforeCaret++;
+                }
+            }
+            el.value = formatted;
+            if (typeof prevPos === 'number') {
+                let newPos = isNeg && prevPos > 0 ? 1 : 0;
+                let seenDigits = 0;
+                for (let i = newPos; i < formatted.length; i++) {
+                    if (seenDigits >= digitsBeforeCaret) break;
+                    if (/\d/.test(formatted[i])) seenDigits++;
+                    newPos = i + 1;
+                }
+                try { el.setSelectionRange(newPos, newPos); } catch(e) {}
+            }
+        }
+
+        window.formatMoneyInputWithCommas = formatMoneyInputEl;
+        document.addEventListener('input', function(e) {
+            if (e && e.target) formatMoneyInputEl(e.target);
+        }, true);
+    })();
 
     document.addEventListener("DOMContentLoaded", function() {
         relocateAllModals();
@@ -3475,7 +3545,7 @@ Ví dụ:
             <label class="block text-[9px] font-bold text-slate-500 uppercase">Số tiền (¥)</label>
             <button type="button" id="tf-btn-fill-debt" onclick="tf_fillFullCreditDebt()" class="hidden text-[9.5px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-1.5 py-0.2 rounded cursor-pointer transition">Điền hết nợ</button>
           </div>
-          <input type="number" id="tf-amount" oninput="tf_recalcSettleSplit()" placeholder="Ví dụ: 10000" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:ring-1 focus:ring-indigo-400" />
+          <input type="text" inputmode="numeric" id="tf-amount" oninput="tf_recalcSettleSplit()" placeholder="Ví dụ: 10,000" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:ring-1 focus:ring-indigo-400" />
         </div>
         <div id="tf-credit-settle-box" class="hidden bg-emerald-50/70 border border-emerald-200 rounded-xl p-2 space-y-1.5">
           <div class="flex items-center justify-between text-[9.5px] font-bold text-emerald-800">
@@ -3999,7 +4069,7 @@ Ví dụ:
               <button type="button" onclick="appendZerosToInput('settle-amount', 4)" class="px-2 py-0.5 text-xs font-black bg-blue-50 hover:bg-blue-100 active:bg-blue-200 text-blue-700 border border-blue-200 rounded-lg shadow-2xs cursor-pointer select-none transition" title="Thêm 4 số 0 (vạn/man)">万</button>
             </div>
           </div>
-          <input type="number" id="settle-amount" oninput="recalcSettleSplitFromTotal()" placeholder="Nhập số tiền..." class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-blue-400 outline-none" />
+          <input type="text" inputmode="numeric" id="settle-amount" oninput="recalcSettleSplitFromTotal()" placeholder="Nhập số tiền..." class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 focus:ring-1 focus:ring-blue-400 outline-none" />
         </div>
         <div id="settle-breakdown-box" class="bg-slate-50 border border-slate-200 rounded-xl p-2 space-y-1.5">
           <div class="flex justify-between items-center text-[9.5px] font-bold text-slate-600">
@@ -10617,12 +10687,15 @@ Ví dụ:
                 else totalExpense += amt;
             });
 
-            // Tính tổng nợ của các giao dịch trong kỳ sao kê được chọn
-            let cycleExpense = 0;
+            // Tính tổng nợ của các giao dịch trong kỳ sao kê được chọn (tách tổng chi & tổng trả để không bị lỗi khi sắp xếp mới-nhất-trước)
+            let totalCycleCharges = 0;
+            let totalCyclePayments = 0;
             debtList.forEach(it => {
-                if (it.type !== '+') cycleExpense += Number(it.amount || 0);
-                else cycleExpense = Math.max(0, cycleExpense - Number(it.amount || 0));
+                if (it.type !== '+') totalCycleCharges += Number(it.amount || 0);
+                else totalCyclePayments += Number(it.amount || 0);
             });
+            const cycleExpense = Math.max(0, totalCycleCharges - totalCyclePayments);
+            const isCycleSettled = (totalCyclePayments > 0 && cycleExpense === 0);
 
             let familyExpense = 0;
             let businessExpense = 0;
@@ -10647,7 +10720,10 @@ Ví dụ:
                     balanceEl.innerHTML = `
                         <div class="flex items-center justify-between w-full gap-2">
                             <div class="flex items-center gap-1.5 flex-wrap">
-                                <span class="whitespace-nowrap">Nợ kỳ Th.${selectedMonth}: <b class="text-rose-600 font-bold">${cycleExpense.toLocaleString()} ¥</b></span>
+                                ${isCycleSettled
+                                    ? `<span class="whitespace-nowrap text-emerald-700 font-bold">✅ Kỳ Th.${selectedMonth}: Đã tất toán</span>`
+                                    : `<span class="whitespace-nowrap">Nợ kỳ Th.${selectedMonth}: <b class="text-rose-600 font-bold">${cycleExpense.toLocaleString()} ¥</b></span>`
+                                }
                                 <span class="text-slate-400 text-[10px] font-normal">(Tổng nợ thẻ: ${metrics.debt.toLocaleString()} ¥)</span>
                                 <span class="text-slate-300">|</span>
                                 <span class="whitespace-nowrap">Pre: <b class="text-amber-600 font-bold">${totalPreAmt.toLocaleString()} ¥</b></span>
@@ -11500,7 +11576,7 @@ Ví dụ:
         const debtAmt = Math.max(0, Math.round(Number(creditObj.debt || 0)));
         const amtEl = document.getElementById('tf-amount');
         if (amtEl && debtAmt > 0) {
-            amtEl.value = String(debtAmt);
+            amtEl.value = debtAmt.toLocaleString('en-US');
             tf_recalcSettleSplit();
         }
     }
@@ -11509,7 +11585,7 @@ Ví dụ:
     function tf_recalcSettleSplit() {
         const creditObj = tf_getDestCreditWalletObj();
         if (!creditObj) return;
-        const total = Math.max(0, Math.round(Number(document.getElementById('tf-amount')?.value || 0)));
+        const total = Math.max(0, Math.round(Number(String(document.getElementById('tf-amount')?.value || 0).replace(/,/g, ''))));
         const famEl = document.getElementById('tf-settle-fam');
         const bizEl = document.getElementById('tf-settle-biz');
         if (!famEl || !bizEl) return;
@@ -11525,7 +11601,7 @@ Ví dụ:
     window.tf_recalcSettleSplit = tf_recalcSettleSplit;
 
     function tf_onSettleSplitInput(changed) {
-        const total = Math.max(0, Math.round(Number(document.getElementById('tf-amount')?.value || 0)));
+        const total = Math.max(0, Math.round(Number(String(document.getElementById('tf-amount')?.value || 0).replace(/,/g, ''))));
         const famEl = document.getElementById('tf-settle-fam');
         const bizEl = document.getElementById('tf-settle-biz');
         if (!famEl || !bizEl) return;
@@ -11576,7 +11652,7 @@ Ví dụ:
             if (toEl) toEl.value = '';
         }
 
-        if (amtEl) amtEl.value = amtNum > 0 ? String(amtNum) : '';
+        if (amtEl) amtEl.value = amtNum > 0 ? amtNum.toLocaleString('en-US') : '';
         if (noteEl) noteEl.value = desc;
         if (dateEl && item.tx_date) {
             const dStr = String(item.tx_date).split('T')[0].replace(/\//g, '-');
@@ -11594,7 +11670,7 @@ Ví dụ:
         const to = document.getElementById('tf-to-wallet').value;
         const fromWalletId = (typeof getSelectedWalletId === 'function') ? getSelectedWalletId('tf-from-wallet') : '';
         const toWalletId = (typeof getSelectedWalletId === 'function') ? getSelectedWalletId('tf-to-wallet') : '';
-        const amt = Number(document.getElementById('tf-amount').value);
+        const amt = Number(String(document.getElementById('tf-amount').value || 0).replace(/,/g, ''));
         const note = document.getElementById('tf-note').value;
 
         const isSameWallet = (fromWalletId && toWalletId) ? (fromWalletId === toWalletId) : (from === to);
@@ -11795,7 +11871,7 @@ Ví dụ:
         const famInput = document.getElementById('settle-family-amt');
         const bizInput = document.getElementById('settle-business-amt');
         if (!amtInput || !famInput || !bizInput) return;
-        const total = Math.max(0, Math.round(Number(amtInput.value || 0)));
+        const total = Math.max(0, Math.round(Number(String(amtInput.value || 0).replace(/,/g, ''))));
         const cardName = cardInput ? cardInput.value : '';
         const cardId = cardInput ? (cardInput.dataset.walletId || '') : '';
         const cardObj = (typeof window.findWalletObjByRef === 'function')
@@ -11811,7 +11887,7 @@ Ví dụ:
         const famInput = document.getElementById('settle-family-amt');
         const bizInput = document.getElementById('settle-business-amt');
         if (!amtInput || !famInput || !bizInput) return;
-        const total = Math.max(0, Math.round(Number(amtInput.value || 0)));
+        const total = Math.max(0, Math.round(Number(String(amtInput.value || 0).replace(/,/g, ''))));
         if (changedField === 'family') {
             const famVal = Math.max(0, Math.round(Number(famInput.value || 0)));
             bizInput.value = Math.max(0, total - famVal);
@@ -11829,7 +11905,7 @@ Ví dụ:
         cardInput.dataset.walletId = resolvedCardId;
         cardInput.dataset.walletName = cardName;
         const defaultAmt = Math.abs(currentBalance) > 0 ? Math.abs(currentBalance) : (cardObj && Number(cardObj.debt || 0) > 0 ? Number(cardObj.debt) : "");
-        document.getElementById('settle-amount').value = defaultAmt;
+        document.getElementById('settle-amount').value = (defaultAmt !== "" && Number(defaultAmt) > 0) ? Math.round(Number(defaultAmt)).toLocaleString('en-US') : "";
 
         const today = new Date().toISOString().split('T')[0];
         const dateInput = document.getElementById('settle-date');
@@ -11861,7 +11937,7 @@ Ví dụ:
         const cardId = (typeof getSelectedWalletId === 'function') ? getSelectedWalletId('settle-card-name') : '';
         const source = document.getElementById('settle-source-wallet').value;
         const sourceWalletId = (typeof getSelectedWalletId === 'function') ? getSelectedWalletId('settle-source-wallet') : '';
-        const amt = Number(document.getElementById('settle-amount').value);
+        const amt = Number(String(document.getElementById('settle-amount').value || 0).replace(/,/g, ''));
         const dateVal = document.getElementById('settle-date') ? document.getElementById('settle-date').value : '';
         const famAmtVal = document.getElementById('settle-family-amt') ? Math.round(Number(document.getElementById('settle-family-amt').value || 0)) : undefined;
         const bizAmtVal = document.getElementById('settle-business-amt') ? Math.round(Number(document.getElementById('settle-business-amt').value || 0)) : undefined;
@@ -18690,7 +18766,8 @@ Ví dụ:
             document.getElementById('tf-date').value = dateStr;
         }
         if (document.getElementById('tf-amount')) {
-            document.getElementById('tf-amount').value = Math.abs(item.amount || 0);
+            const absAmt = Math.round(Math.abs(Number(item.amount) || 0));
+            document.getElementById('tf-amount').value = absAmt > 0 ? absAmt.toLocaleString('en-US') : '';
         }
 
         const isExpense = (item.type === '-');
@@ -25452,6 +25529,7 @@ Ví dụ:
           const el = (typeof target === 'string') ? document.getElementById(target) : target;
           if (!el) return;
           let val = String(el.value || '').trim();
+          if (/^-?[\d,]+$/.test(val)) val = val.replace(/,/g, '');
           if (!val || val === '0') {
               val = '1' + '0'.repeat(count);
           } else {

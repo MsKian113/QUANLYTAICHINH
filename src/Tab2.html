@@ -4738,6 +4738,7 @@
           const el = (typeof target === 'string') ? document.getElementById(target) : target;
           if (!el) return;
           let val = String(el.value || '').trim();
+          if (/^-?[\d,]+$/.test(val)) val = val.replace(/,/g, '');
           if (!val || val === '0') {
               val = '1' + '0'.repeat(count);
           } else {
