@@ -16851,7 +16851,8 @@ Ví dụ:
                 renderReconciliationResults(res);
                 const totalMatchedCount = (Array.isArray(res.matched) ? res.matched.length : 0) + (Array.isArray(res.alreadyReconciled) ? res.alreadyReconciled.length : 0);
                 const totalUnmatchedCount = (Array.isArray(res.missingInApp) ? res.missingInApp.length : 0) + (Array.isArray(res.missingInBank) ? res.missingInBank.length : 0);
-                showToast(`✅ Đối soát hoàn tất! Đã khớp: ${totalMatchedCount}, Chưa khớp: ${totalUnmatchedCount}`);
+                const syncMsg = Number(res.syncedStatementCount || 0) > 0 ? ` · Đã đồng bộ kỳ cho ${res.syncedStatementCount} giao dịch` : '';
+                showToast(`✅ Đối soát hoàn tất! Đã khớp: ${totalMatchedCount}, Chưa khớp: ${totalUnmatchedCount}${syncMsg}`);
             } else {
                 const errMsg = (res && res.message) ? res.message : "Lỗi đối soát! Vui lòng kiểm tra lại dữ liệu sao kê.";
                 showToast(errMsg.startsWith("❌") ? errMsg : ("❌ " + errMsg), true);

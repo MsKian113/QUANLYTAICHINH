@@ -18152,15 +18152,16 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         }
 
         const explicitRecStmtDate = payload.statementDate || payload.statement_date || '';
+        let syncedStatementCount = 0;
         if (explicitRecStmtDate && String(w.type || '').toUpperCase() === 'CREDIT') {
           const matchedAppIdsToSync = [
             ...matched.map(m => m?.app?.id || m?.app?.sourceId || ''),
             ...alreadyReconciled
-              .filter(m => m?.matchType !== 'PRE_CHECKPOINT' && m?.matchType !== 'AUTO_OFFSET')
-              .map(m => m?.app?.id || m?.app?.sourceId || '')
+              .filter(m => m?.matchReason !== 'BEFORE_CHECKPOINT' && m?.matchType !== 'PRE_CHECKPOINT' && m?.matchType !== 'AUTO_OFFSET')
+              .map(m => m?._prevAppTxId || m?.app?.id || m?.app?.sourceId || '')
           ].filter(Boolean);
           if (matchedAppIdsToSync.length > 0) {
-            await syncReconciledCreditStatementDate(sql, w, matchedAppIdsToSync, explicitRecStmtDate).catch(() => {});
+            syncedStatementCount = await syncReconciledCreditStatementDate(sql, w, matchedAppIdsToSync, explicitRecStmtDate).catch(() => 0);
           }
         }
 
@@ -18168,6 +18169,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           success: true,
           walletId: resolvedId,
           walletName: resolvedName,
+          syncedStatementCount,
           appBalance: Number(w.current_balance || 0),
           bankBalance: stmtBal,
           checkpointInfo: cpYmd ? {
