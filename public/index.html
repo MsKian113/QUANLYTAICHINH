@@ -14907,13 +14907,12 @@ Ví dụ:
             if (badgeEl) badgeEl.textContent = '--';
         }
 
-        if (window.rec_rawStatementText) {
-            const isCredit = isSelectedWalletCredit();
-            const tplMode = (window.rec_currentSource === 'FILE') ? 'FILE' : 'PASTE';
-            const entries = parseBankStatementRaw(window.rec_rawStatementText, isCredit, getSelectedWalletStatementTemplate(tplMode));
-            window.rec_currentParsedEntries = entries;
-            updateReconcilePreview(entries);
-        } else if (window.rec_inputMode === 'paste') {
+        if (window.rec_rawStatementText && !String(window.rec_rawStatementText).startsWith('FILE:')) {
+            clearTimeout(window._recAiAutoDebounce);
+            window._recAiAutoDebounce = setTimeout(() => {
+                t1_aiParseStatement(true, window.rec_rawStatementText);
+            }, 300);
+        } else if (!window.rec_rawStatementText && window.rec_inputMode === 'paste') {
             handleStatementTextChange();
         }
 
@@ -15243,51 +15242,62 @@ Ví dụ:
         const wInfo = (typeof getReconcileSelectedWallet === 'function') ? getReconcileSelectedWallet() : { walletName: '' };
         const isCredit = isSelectedWalletCredit();
 
-        try {
-            let res;
-            const reqPayload = { rawText: text, isCredit, walletName: wInfo.walletName || '' };
-            if (typeof callServerMasterRouter === 'function') {
-                res = await callServerMasterRouter({ action: 'aiParseBankStatement', args: [reqPayload] });
-            } else {
-                const resp = await fetch('/api/gas', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'Authorization': t1_getApiAuthHeader() },
-                    body: JSON.stringify({ action: 'aiParseBankStatement', args: [reqPayload] })
-                });
-                res = await resp.json();
+        const runPromise = (async () => {
+            try {
+                let res;
+                const reqPayload = { rawText: text, isCredit, walletName: wInfo.walletName || '' };
+                if (typeof callServerMasterRouter === 'function') {
+                    res = await callServerMasterRouter({ action: 'aiParseBankStatement', args: [reqPayload] });
+                } else {
+                    const resp = await fetch('/api/gas', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': t1_getApiAuthHeader() },
+                        body: JSON.stringify({ action: 'aiParseBankStatement', args: [reqPayload] })
+                    });
+                    res = await resp.json();
+                }
+
+                if (seq !== window._recAiParseSeq) return [];
+
+                if (res && res.success && Array.isArray(res.items) && res.items.length > 0) {
+                    if (res.statementClosingBalance !== undefined && res.statementClosingBalance !== null && !isNaN(Number(res.statementClosingBalance))) {
+                        res.items.statementClosingBalance = Number(res.statementClosingBalance);
+                    }
+                    window.rec_currentParsedEntries = res.items;
+                    window.rec_currentSource = overrideFileName ? 'FILE' : 'AI_PASTE';
+                    updateReconcilePreview(res.items);
+                    showToast(res.message || `🤖 AI đã bóc tách thành công ${res.items.length} giao dịch!`);
+                    return res.items;
+                }
+            } catch (err) {
+                console.error('t1_aiParseStatement error:', err);
             }
 
             if (seq !== window._recAiParseSeq) return [];
 
-            if (res && res.success && Array.isArray(res.items) && res.items.length > 0) {
-                if (res.statementClosingBalance !== undefined && res.statementClosingBalance !== null && !isNaN(Number(res.statementClosingBalance))) {
-                    res.items.statementClosingBalance = Number(res.statementClosingBalance);
-                }
-                window.rec_currentParsedEntries = res.items;
-                window.rec_currentSource = overrideFileName ? 'FILE' : 'AI_PASTE';
-                updateReconcilePreview(res.items);
-                showToast(res.message || `🤖 AI đã bóc tách thành công ${res.items.length} giao dịch!`);
-                return res.items;
+            // Dự phòng Regex nếu AI lỗi mạng hoặc không đọc được
+            const tplMode = overrideFileName ? 'FILE' : 'PASTE';
+            const fallbackEntries = parseBankStatementRaw(text, isCredit, getSelectedWalletStatementTemplate(tplMode));
+            if (fallbackEntries && fallbackEntries.length > 0) {
+                window.rec_currentParsedEntries = fallbackEntries;
+                updateReconcilePreview(fallbackEntries);
+                if (!silent) showToast(`✅ Đã đọc ${fallbackEntries.length} giao dịch (dự phòng Regex).`);
+                return fallbackEntries;
             }
-        } catch (err) {
-            console.error('t1_aiParseStatement error:', err);
+
+            updateReconcilePreview([]);
+            if (!silent) showToast('❌ AI không nhận diện được giao dịch nào trong sao kê này.', true);
+            return [];
+        })();
+
+        window._recAiInFlightPromise = runPromise;
+        try {
+            return await runPromise;
+        } finally {
+            if (window._recAiInFlightPromise === runPromise) {
+                window._recAiInFlightPromise = null;
+            }
         }
-
-        if (seq !== window._recAiParseSeq) return [];
-
-        // Dự phòng Regex nếu AI lỗi mạng hoặc không đọc được
-        const tplMode = overrideFileName ? 'FILE' : 'PASTE';
-        const fallbackEntries = parseBankStatementRaw(text, isCredit, getSelectedWalletStatementTemplate(tplMode));
-        if (fallbackEntries && fallbackEntries.length > 0) {
-            window.rec_currentParsedEntries = fallbackEntries;
-            updateReconcilePreview(fallbackEntries);
-            if (!silent) showToast(`✅ Đã đọc ${fallbackEntries.length} giao dịch (dự phòng Regex).`);
-            return fallbackEntries;
-        }
-
-        updateReconcilePreview([]);
-        if (!silent) showToast('❌ AI không nhận diện được giao dịch nào trong sao kê này.', true);
-        return [];
     };
 
     function getSelectedWalletStatementTemplate(mode = 'PASTE') {
@@ -16404,7 +16414,7 @@ Ví dụ:
         let entries = window.rec_currentParsedEntries || [];
         const rawContent = window.rec_rawStatementText || (document.getElementById('rec-paste-textarea') ? document.getElementById('rec-paste-textarea').value : '');
 
-        // 1. Luôn ưu tiên Gemini AI bóc tách sao kê trước (tự fallback Regex bên trong nếu AI lỗi)
+        // 1. Luôn ưu tiên Gemini AI bóc tách sao kê trước (nếu AI đang chạy sẵn thì chờ, tránh gọi trùng 2 lần)
         if ((!entries || entries.length === 0) && rawContent && rawContent.trim() && !rawContent.startsWith('FILE:')) {
             clearTimeout(window._recAiAutoDebounce);
             const btnStart = document.getElementById('btn-start-reconcile');
@@ -16412,7 +16422,11 @@ Ví dụ:
             if (btnStart) btnStart.disabled = true;
             if (txtStart) txtStart.textContent = "⏳ AI đang bóc tách sao kê...";
             try {
-                await t1_aiParseStatement(false, rawContent);
+                if (window._recAiInFlightPromise) {
+                    await window._recAiInFlightPromise;
+                } else {
+                    await t1_aiParseStatement(false, rawContent);
+                }
                 entries = window.rec_currentParsedEntries || [];
             } catch (errAi) {
                 console.error("AI auto-parse error on reconcile:", errAi);
@@ -16467,6 +16481,9 @@ Ví dụ:
         };
 
         function resetStatementInputUI() {
+            clearTimeout(window._recAiAutoDebounce);
+            window._recAiParseSeq = (window._recAiParseSeq || 0) + 1;
+            window._recAiInFlightPromise = null;
             const fileInput = document.getElementById('rec-file-input');
             if (fileInput) fileInput.value = '';
             const fileLabel = document.getElementById('rec-file-name-label');
@@ -16510,11 +16527,9 @@ Ví dụ:
                 resetStatementInputUI();
 
                 renderReconciliationResults(res);
-                const recSummary = res.summary || {
-                    matchedCount: Array.isArray(res.matched) ? res.matched.length : 0,
-                    missingInAppCount: Array.isArray(res.missingInApp) ? res.missingInApp.length : 0
-                };
-                showToast(`✅ Đối soát hoàn tất! Khớp: ${recSummary.matchedCount || 0}, Chưa có trên App: ${recSummary.missingInAppCount || 0}`);
+                const totalMatchedCount = (Array.isArray(res.matched) ? res.matched.length : 0) + (Array.isArray(res.alreadyReconciled) ? res.alreadyReconciled.length : 0);
+                const totalUnmatchedCount = (Array.isArray(res.missingInApp) ? res.missingInApp.length : 0) + (Array.isArray(res.missingInBank) ? res.missingInBank.length : 0);
+                showToast(`✅ Đối soát hoàn tất! Đã khớp: ${totalMatchedCount}, Chưa khớp: ${totalUnmatchedCount}`);
             } else {
                 const errMsg = (res && res.message) ? res.message : "Lỗi đối soát! Vui lòng kiểm tra lại dữ liệu sao kê.";
                 showToast(errMsg.startsWith("❌") ? errMsg : ("❌ " + errMsg), true);
@@ -17484,15 +17499,33 @@ Ví dụ:
                     const wInfo = getReconcileSelectedWallet();
                     google.script.run.withSuccessHandler(function(res) {
                         showToast(res && res.message ? res.message : "✅ Đã hủy khớp!");
-                        if (window.rec_lastResult && Array.isArray(window.rec_lastResult.matched)) {
-                            const removed = window.rec_lastResult.matched.splice(idx, 1)[0];
-                            if (removed) {
+                        if (window.rec_lastResult) {
+                            const mList = Array.isArray(window.rec_lastResult.matched) ? window.rec_lastResult.matched : [];
+                            const prevList = Array.isArray(window.rec_lastResult.alreadyReconciled) ? window.rec_lastResult.alreadyReconciled : [];
+                            let removedBank = null;
+                            let removedApp = null;
+                            if (idx >= 0 && idx < mList.length) {
+                                const removed = mList.splice(idx, 1)[0];
+                                if (removed) {
+                                    removedBank = removed.bank || null;
+                                    removedApp = removed.app || null;
+                                }
+                            } else {
+                                const prevIdx = idx - mList.length;
+                                if (prevIdx >= 0 && prevIdx < prevList.length) {
+                                    removedBank = prevList.splice(prevIdx, 1)[0] || null;
+                                }
+                            }
+                            if (removedBank || removedApp) {
                                 if (!Array.isArray(window.rec_lastResult.missingInApp)) window.rec_lastResult.missingInApp = [];
                                 if (!Array.isArray(window.rec_lastResult.missingInBank)) window.rec_lastResult.missingInBank = [];
-                                if (removed.bank) window.rec_lastResult.missingInApp.push(removed.bank);
-                                if (removed.app) window.rec_lastResult.missingInBank.push(removed.app);
+                                if (removedBank) window.rec_lastResult.missingInApp.push(removedBank);
+                                const appIdStr = String(removedApp && removedApp.id || '').trim();
+                                const isRealApp = appIdStr && !['SKIP_MATCHED', 'CREATE_FROM_TEMP', 'AUTO_SKIP'].includes(appIdStr);
+                                if (removedApp && isRealApp) window.rec_lastResult.missingInBank.push(removedApp);
                                 window.rec_lastResult.summary = window.rec_lastResult.summary || {};
-                                window.rec_lastResult.summary.matchedCount = window.rec_lastResult.matched.length;
+                                window.rec_lastResult.summary.matchedCount = mList.length;
+                                window.rec_lastResult.summary.alreadyReconciledCount = prevList.length;
                                 window.rec_lastResult.summary.missingInAppCount = window.rec_lastResult.missingInApp.length;
                                 window.rec_lastResult.summary.missingInBankCount = window.rec_lastResult.missingInBank.length;
                                 renderReconciliationResults(window.rec_lastResult);
@@ -39155,6 +39188,13 @@ function renderDebtReportTableWithFilters() {
   function t4_recSyncReportContext() {
       const partnerName = t4_recGetActivePartner() || (document.getElementById('rpt-partner-name')?.innerText?.trim() || '---');
       const items = Array.isArray(window.CURRENT_REPORT_INCLUDED_ITEMS) ? window.CURRENT_REPORT_INCLUDED_ITEMS : [];
+      if (window._t4RecState && window._t4RecState.partnerName && partnerName && partnerName !== '---' &&
+          window._t4RecState.partnerName.toLowerCase() !== partnerName.toLowerCase()) {
+          t4_recResetAll();
+      }
+      if (window._t4RecState && partnerName && partnerName !== '---') {
+          window._t4RecState.partnerName = partnerName;
+      }
       const elHdrPartner = document.getElementById('t4-rec-hdr-partner');
       const elHdrCount = document.getElementById('t4-rec-hdr-count');
       if (elHdrPartner) elHdrPartner.innerText = partnerName;

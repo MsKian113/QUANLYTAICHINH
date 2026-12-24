@@ -4810,6 +4810,13 @@ function renderDebtReportTableWithFilters() {
   function t4_recSyncReportContext() {
       const partnerName = t4_recGetActivePartner() || (document.getElementById('rpt-partner-name')?.innerText?.trim() || '---');
       const items = Array.isArray(window.CURRENT_REPORT_INCLUDED_ITEMS) ? window.CURRENT_REPORT_INCLUDED_ITEMS : [];
+      if (window._t4RecState && window._t4RecState.partnerName && partnerName && partnerName !== '---' &&
+          window._t4RecState.partnerName.toLowerCase() !== partnerName.toLowerCase()) {
+          t4_recResetAll();
+      }
+      if (window._t4RecState && partnerName && partnerName !== '---') {
+          window._t4RecState.partnerName = partnerName;
+      }
       const elHdrPartner = document.getElementById('t4-rec-hdr-partner');
       const elHdrCount = document.getElementById('t4-rec-hdr-count');
       if (elHdrPartner) elHdrPartner.innerText = partnerName;
