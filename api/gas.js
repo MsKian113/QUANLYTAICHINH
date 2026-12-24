@@ -9206,38 +9206,51 @@ export default async function handler(req, res) {
         const payload = args[0] || {};
         const rawText = String(payload.rawText || payload.text || '').trim();
         const fileData = payload.fileData; // { mimeType: 'application/pdf', base64: '...' }
+        const isCredit = Boolean(payload.isCredit);
+        const walletName = String(payload.walletName || '').trim();
+        const defaultYear = new Date(Date.now() + 9 * 3600000).getFullYear();
 
         if (!rawText && (!fileData || !fileData.base64)) {
           return res.status(200).json({ success: false, message: 'Nội dung sao kê hoặc file tải lên trống!' });
         }
 
-        const prompt = `Bạn là chuyên gia kế toán bóc tách sao kê ngân hàng và thẻ tín dụng Nhật Bản (Revolut, Resona, SMBC, Rakuten Bank, Rakuten Card, Yucho, MUFG, Mizuho, PayPay Bank, JCB...).
-${rawText ? `Dưới đây là nội dung sao kê copy từ internet banking hoặc file sao kê:\n---\n${rawText.slice(0, 28000)}\n---` : `Hãy đọc kỹ toàn bộ các trang trong tài liệu sao kê đính kèm.`}
+        const directionRules = isCredit
+          ? `LOẠI TÀI KHOẢN: THẺ TÍN DỤNG (CREDIT CARD${walletName ? ' - ' + walletName : ''}).
+- Các khoản quẹt thẻ, mua hàng, thanh toán, 利用金額 (số dương không dấu hoặc chi tiêu) => BẮT BUỘC "direction": "CHI".
+- Các khoản hoàn tiền, hủy đơn, 返品, 取消, 差戻し, 返戻, 入金, số có dấu âm (-) trên sao kê thẻ => "direction": "THU".`
+          : `LOẠI TÀI KHOẢN: TÀI KHOẢN NGÂN HÀNG / THẺ DEBIT${walletName ? ' - ' + walletName : ''}.
+- Các khoản chi ra, rút tiền, chuyển khoản đi, phí chuyển khoản, cột 出金 / お支払金額 / 支払 / 引出, hoặc số có dấu trừ (- / ▲ / △) => BẮT BUỘC "direction": "CHI".
+- Các khoản tiền vào, nhận lương, nạp tiền, hoàn tiền, cột 入金 / お預り金額 / 預入, hoặc số dương không dấu khi sao kê dùng dấu trừ (-) cho khoản chi (vd Rakuten Bank: "-32,100" là CHI, "240,000" là THU) => "direction": "THU".`;
 
-QUY TẮC PHÂN LOẠI THU / CHI VÀ NGÀY THÁNG CHO SAO KÊ NHẬT BẢN & REVOLUT:
-1. Bảng có các cột: ご利用日 (Ngày), お取引 (Tên đối tác/cửa hàng), 出金 (Tiền chi ra/thanh toán), 入金 (Tiền nạp vào/hoàn tiền).
-2. Khi số tiền nằm ở cột "出金" (hoặc là các giao dịch chi tiêu, quẹt thẻ, thanh toán cửa hàng như Times Car, Fujifilm, Google Play, Luup, Yodobashi, v.v.):
-   => BẮT BUỘC "direction": "CHI"
-3. Khi số tiền nằm ở cột "入金" (hoặc là nạp tiền, hoàn tiền, nhận chuyển khoản, 差戻し, 返戻):
-   => "direction": "THU"
-4. Với sao kê Revolut:
-   - Đọc các giao dịch trong mục "アカウント取引" (Giao dịch tài khoản) và "保留" (Giao dịch đang chờ/pending).
-   - Mục "差し戻されました" là các giao dịch được hoàn/trả về tài khoản.
-   - QUY TẮC ĐỌC NGÀY THÁNG (QUAN TRỌNG):
-     + Nếu định dạng tiếng Anh "Nov 6", "Nov 8", "Nov 24": Tháng là 11 (November), ví dụ "2026-11-06", "2026-11-08", "2026-11-24".
-     + "Oct 1" là tháng 10: "2026-10-01".
-     + Nếu định dạng DD/MM/YYYY (ví dụ: "24/11/2026", "08/11/2026"): 24 và 08 là NGÀY, 11 là THÁNG. Bắt buộc ghi "2026-11-24", "2026-11-08" (tuyệt đối không đảo thành tháng 8!).
-     + Bắt buộc định dạng chuẩn: "date": "YYYY-MM-DD".
-5. Bỏ qua các phần ghi chú thẻ phụ như "支払先：...", "ご利用カード：..." để lấy tên cửa hàng ngắn gọn, sạch đẹp vào "description".
-6. Bóc tách ĐẦY ĐỦ TẤT CẢ các dòng giao dịch, không bỏ sót dòng nào!
+        const prompt = `Bạn là chuyên gia kế toán bóc tách sao kê ngân hàng và thẻ tín dụng Nhật Bản (Resona, MUFG/UFJ, SMBC, Rakuten Bank, PayPay Bank, Yucho, Mizuho, SBI, Sony Bank, Revolut, Rakuten Card, Vpass/Amazon, Aeon, View Card, JCB...).
+${rawText ? `Dưới đây là nội dung sao kê (copy-paste hoặc file CSV/TXT):\n---\n${rawText.slice(0, 32000)}\n---` : `Hãy đọc kỹ toàn bộ các trang trong tài liệu sao kê đính kèm.`}
 
-Nhiệm vụ: Hãy trích xuất tất cả các dòng giao dịch thành mảng JSON thuần túy (không kèm markdown):
+${directionRules}
+
+QUY TẮC QUAN TRỌNG:
+1. NGÀY THÁNG ("date": "YYYY-MM-DD"):
+   - Nếu CSV tách 3 cột năm/tháng/ngày (vd: "2026,12,23" hoặc 操作日(年),(月),(日)) => ghép lại thành "2026-12-23".
+   - Nếu là kiểu Nhật MM/DD không có năm (vd UFJ: "11/25", "12/10", "12/23") => số trước là THÁNG, số sau là NGÀY, dùng năm ${defaultYear} (vd "12/10" => "${defaultYear}-12-10").
+   - Nếu là niên hiệu Nhật: 令和8年 (R8/R08) = 2026, 令和7年 (R7/R07) = 2025, công thức 2018 + số năm Reiwa.
+   - Nếu là 8 số YYYYMMDD (vd "20261223") => "2026-12-23".
+   - Nếu là tiếng Anh "Nov 6", "Dec 23" => "${defaultYear}-11-06", "${defaultYear}-12-23".
+   - Nếu là DD/MM/YYYY (vd "24/11/2026") => "2026-11-24".
+2. SỐ TIỀN ("amount") & SỐ DƯ SAU GIAO DỊCH ("balance"):
+   - "amount" là số nguyên dương Yên Nhật (JPY) của giao dịch.
+   - CẢNH BÁO: KHÔNG lấy số tiền thuế nằm trong ngoặc mô tả làm số tiền giao dịch! Ví dụ "振込手数料（内消費税 ￥13） -145 209,989" => amount là 145 (CHI), balance là 209989 (TUYỆT ĐỐI KHÔNG lấy 13!).
+   - "balance": nếu dòng có cột số dư sau giao dịch (残高 / 取引後残高 / 差引残高, vd "166,057", "6,578,707 円") => ghi số nguyên vào "balance". Nếu không có số dư => null.
+3. NỘI DUNG ("description"):
+   - Lấy tên cửa hàng / nội dung giao dịch ngắn gọn, rõ ràng (bỏ bớt các dòng phụ như "支払先：...", "ご利用カード：...").
+4. Bóc tách ĐẦY ĐỦ TẤT CẢ các dòng giao dịch theo đúng thứ tự xuất hiện, không bỏ sót dòng nào!
+
+Trả về mảng JSON thuần túy (không kèm markdown):
 [
   {
     "date": "YYYY-MM-DD",
     "description": "Nội dung giao dịch / tên đối tác",
-    "amount": 0, // số nguyên dương Yên (JPY)
-    "direction": "CHI" // "CHI" hoặc "THU"
+    "amount": 0,
+    "direction": "CHI",
+    "balance": null
   }
 ]`;
 
@@ -9258,7 +9271,7 @@ Nhiệm vụ: Hãy trích xuất tất cả các dòng giao dịch thành mảng
             return res.status(200).json({ success: false, message: 'Lỗi kết nối Gemini AI (' + gRes.status + ')' });
           }
 
-          let text = gRes.text;
+          let text = String(gRes.text || '').trim();
           if (!text) {
             return res.status(200).json({ success: false, message: 'AI không đọc được giao dịch nào trong sao kê này.' });
           }
@@ -9267,35 +9280,49 @@ Nhiệm vụ: Hãy trích xuất tất cả các dòng giao dịch thành mảng
           else if (text.startsWith('```')) text = text.replace(/^```/i, '').replace(/```$/i, '').trim();
 
           const parsed = JSON.parse(text);
-          if (!Array.isArray(parsed)) {
+          const rawList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.items) ? parsed.items : null);
+          if (!Array.isArray(rawList)) {
             return res.status(200).json({ success: false, message: 'Định dạng dữ liệu AI trả về không hợp lệ.' });
           }
 
-          const formatted = parsed.map((it, idx) => {
-            const rawD = String(it.date || '').trim();
-            let ymd = rawD;
-            if (/^\d{4}-\d{2}-\d{2}$/.test(rawD)) {
-              ymd = rawD.replace(/-/g, '/');
-            } else if (/^\d{1,2}[\/\-](\d{1,2})[\/\-](\d{4})$/.test(rawD)) {
-              const p = rawD.split(/[\/\-]/);
-              ymd = `${p[2]}/${p[1].padStart(2, '0')}/${p[0].padStart(2, '0')}`;
-            }
+          const formatted = rawList.map((it, idx) => {
+            const isoYmd = normalizeDateToYMD(it.date);
+            const fmtDate = isoYmd ? formatYMDToDDMMYYYY(isoYmd) : String(it.date || '').trim();
             const isThu = String(it.direction || 'CHI').toUpperCase() === 'THU';
+            const rawBal = (it.balance !== undefined && it.balance !== null && String(it.balance).trim() !== '')
+              ? Number(String(it.balance).replace(/[^\d.-]/g, ''))
+              : null;
+            const balVal = (rawBal !== null && Number.isFinite(rawBal)) ? Math.round(rawBal) : null;
             return {
               id: 'STMT_AI_' + (idx + 1),
-              date: ymd,
-              note: String(it.description || 'Giao dịch').trim(),
-              amount: Math.abs(Math.round(Number(it.amount || 0))),
+              date: fmtDate,
+              ymd: isoYmd || '',
+              note: String(it.description || it.note || 'Giao dịch').trim(),
+              amount: Math.abs(Math.round(Number(String(it.amount || 0).replace(/[^\d.-]/g, '')) || 0)),
               type: isThu ? '+' : '-',
-              rawLine: `${rawD} ${it.description} ${it.amount}`
+              balance: balVal,
+              rawLine: `${fmtDate} ${it.description || ''} ${it.amount || ''}`
             };
           }).filter(it => it.amount > 0);
+
+          // Tự động xác định số dư cuối kỳ từ dòng giao dịch mới nhất có cột số dư
+          let statementClosingBalance = null;
+          const withBal = formatted.map((it, idx) => ({ ...it, _idx: idx })).filter(it => it.balance !== null && !isNaN(it.balance));
+          if (withBal.length > 0) {
+            const isDesc = withBal.length >= 2 && withBal[0].ymd && withBal[withBal.length - 1].ymd && withBal[0].ymd > withBal[withBal.length - 1].ymd;
+            const sortedBal = [...withBal].sort((a, b) => {
+              if (a.ymd !== b.ymd) return (b.ymd || '').localeCompare(a.ymd || '');
+              return isDesc ? (a._idx - b._idx) : (b._idx - a._idx);
+            });
+            statementClosingBalance = sortedBal[0].balance;
+          }
 
           return res.status(200).json({
             success: true,
             items: formatted,
             count: formatted.length,
-            message: `✅ AI đã bóc tách thành công ${formatted.length} giao dịch từ sao kê!`
+            statementClosingBalance,
+            message: `🤖 AI đã bóc tách thành công ${formatted.length} giao dịch từ sao kê!`
           });
         } catch (err) {
           console.error('aiParseBankStatement error:', err);

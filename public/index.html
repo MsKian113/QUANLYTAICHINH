@@ -14987,7 +14987,12 @@ Ví dụ:
 
         try {
             let res;
-            const payload = { fileData: { mimeType: fileData.mimeType, base64: fileData.base64 }, isCredit: isSelectedWalletCredit() };
+            const wInfo = (typeof getReconcileSelectedWallet === 'function') ? getReconcileSelectedWallet() : { walletName: '' };
+            const payload = {
+                fileData: { mimeType: fileData.mimeType, base64: fileData.base64 },
+                isCredit: isSelectedWalletCredit(),
+                walletName: wInfo.walletName || ''
+            };
             if (typeof callServerMasterRouter === 'function') {
                 res = await callServerMasterRouter({ action: 'aiParseBankStatement', args: [payload] });
             } else {
@@ -15000,12 +15005,15 @@ Ví dụ:
             }
 
             if (res && res.success && Array.isArray(res.items) && res.items.length > 0) {
+                if (res.statementClosingBalance !== undefined && res.statementClosingBalance !== null && !isNaN(Number(res.statementClosingBalance))) {
+                    res.items.statementClosingBalance = Number(res.statementClosingBalance);
+                }
                 window.rec_currentParsedEntries = res.items;
                 window.rec_currentSource = 'FILE';
                 window.rec_rawStatementText = `FILE:${fileData.fileName}`;
-                if (labelEl) labelEl.textContent = `📄 Đã nạp (${res.items.length} GD): ${fileData.fileName}`;
+                if (labelEl) labelEl.textContent = `🤖 AI đã nạp (${res.items.length} GD): ${fileData.fileName}`;
                 updateReconcilePreview(res.items);
-                showToast(res.message || `✅ AI đã bóc tách thành công ${res.items.length} giao dịch từ file!`);
+                showToast(res.message || `🤖 AI đã bóc tách thành công ${res.items.length} giao dịch từ file!`);
                 return res.items;
             } else {
                 showToast('❌ ' + (res?.message || 'AI không nhận diện được giao dịch nào trong file này.'), true);
@@ -15043,7 +15051,7 @@ Ví dụ:
         }
 
         const labelEl = document.getElementById('rec-file-name-label');
-        if (labelEl) labelEl.textContent = `📄 Đang đọc file: ${file.name}...`;
+        if (labelEl) labelEl.textContent = `🤖 AI đang đọc file: ${file.name}...`;
 
         const reader = new FileReader();
         reader.onload = function(e) {
@@ -15068,21 +15076,30 @@ Ví dụ:
         reader.readAsText(file, 'utf-8');
     }
 
-    function processUploadedStatementContent(content, fileName) {
+    async function processUploadedStatementContent(content, fileName) {
         window.rec_rawStatementText = content || '';
-        const labelEl = document.getElementById('rec-file-name-label');
-        if (labelEl) labelEl.textContent = `📄 Đã nạp: ${fileName}`;
-
         window.rec_currentSource = 'FILE';
+        window.rec_currentParsedEntries = [];
+        const labelEl = document.getElementById('rec-file-name-label');
+        if (labelEl) labelEl.textContent = `🤖 AI đang đọc: ${fileName}...`;
+
+        const aiItems = await t1_aiParseStatement(false, content, fileName);
+        if (aiItems && aiItems.length > 0) {
+            window.rec_currentSource = 'FILE';
+            if (labelEl) labelEl.textContent = `🤖 AI đã nạp (${aiItems.length} GD): ${fileName}`;
+            return;
+        }
+
+        // Dự phòng Regex nếu AI lỗi mạng
         const isCredit = isSelectedWalletCredit();
         const entries = parseBankStatementRaw(content, isCredit, getSelectedWalletStatementTemplate('FILE'));
         window.rec_currentParsedEntries = entries;
         updateReconcilePreview(entries);
-
+        if (labelEl) labelEl.textContent = entries.length > 0 ? `📄 Đã nạp (${entries.length} GD): ${fileName}` : `📄 ${fileName}`;
         if (entries.length === 0) {
-            showToast("⚠️ Đã đọc file nhưng chưa nhận diện được dòng giao dịch nào. Đang dùng mẫu Resona từ hệ thống...", true);
+            showToast("⚠️ Chưa nhận diện được dòng giao dịch nào trong file này.", true);
         } else {
-            showToast(`✅ Đã nhận diện thành công ${entries.length} giao dịch từ file!`);
+            showToast(`✅ Đã nhận diện ${entries.length} giao dịch (dự phòng Regex).`);
         }
     }
 
@@ -15173,74 +15190,104 @@ Ví dụ:
         }
         window.rec_rawStatementText = text;
         window.rec_currentSource = 'PASTE';
-        const isCredit = isSelectedWalletCredit();
-        const entries = parseBankStatementRaw(text, isCredit, getSelectedWalletStatementTemplate('PASTE'));
-        window.rec_currentParsedEntries = entries;
-        updateReconcilePreview(entries);
+        clearTimeout(window._recAiAutoDebounce);
 
-        // NẾU PARSER THƯỜNG KHÔNG NHẬN ĐƯỢC GIAO DỊCH NÀO:
-        // XÓA SẠCH GIAO DIỆN XEM TRƯỚC TRÁNH BỊ DÍNH DỮ LIỆU CŨ VÀ HỎI AI NẾU CẦN
-        if ((!entries || entries.length === 0) && text.trim().length > 25) {
-            clearTimeout(window._recAiAutoDebounce);
-            const prevBox = document.getElementById('rec-preview-box');
-            const prevCount = document.getElementById('rec-preview-count');
-            const prevBody = document.getElementById('rec-preview-table-body');
-            const prevDCount = document.getElementById('rec-preview-detail-count');
-            const expEl = document.getElementById('rec-preview-expense');
-            const incEl = document.getElementById('rec-preview-income');
-            if (prevBody) prevBody.innerHTML = '';
-            if (prevDCount) prevDCount.textContent = '0';
-            if (expEl) expEl.textContent = '0 ¥';
-            if (incEl) incEl.textContent = '0 ¥';
-            if (prevBox) prevBox.classList.remove('hidden');
-            if (prevCount) prevCount.innerHTML = '<span class="text-purple-600 animate-pulse text-[10px]">🤖 Đang tự động nhận diện sao kê...</span>';
-            
+        const prevBox = document.getElementById('rec-preview-box');
+        const prevCount = document.getElementById('rec-preview-count');
+        const prevBody = document.getElementById('rec-preview-table-body');
+        const prevDCount = document.getElementById('rec-preview-detail-count');
+        const expEl = document.getElementById('rec-preview-expense');
+        const incEl = document.getElementById('rec-preview-income');
+        const btnStart = document.getElementById('btn-start-reconcile');
+
+        if (!text || !text.trim()) {
+            window.rec_currentParsedEntries = [];
+            updateReconcilePreview([]);
+            return;
+        }
+
+        // Luôn ưu tiên Gemini AI đọc sao kê làm mặc định (tránh lỗi khác định dạng giữa các ngân hàng)
+        window.rec_currentParsedEntries = [];
+        if (prevBody) prevBody.innerHTML = '';
+        if (prevDCount) prevDCount.textContent = '0';
+        if (expEl) expEl.textContent = '0 ¥';
+        if (incEl) incEl.textContent = '0 ¥';
+        if (prevBox) prevBox.classList.remove('hidden');
+        if (prevCount) prevCount.innerHTML = '<span class="text-purple-600 animate-pulse text-[10px]">🤖 AI đang đọc sao kê...</span>';
+        if (btnStart) btnStart.disabled = false;
+
+        if (text.trim().length >= 10) {
             window._recAiAutoDebounce = setTimeout(() => {
                 t1_aiParseStatement(true);
-            }, 1200);
-        } else {
-            clearTimeout(window._recAiAutoDebounce);
+            }, 600);
         }
     }
 
-    window.t1_aiParseStatement = async function(silent = false) {
+    window.t1_aiParseStatement = async function(silent = false, overrideText = null, overrideFileName = '') {
         const pasteArea = document.getElementById('rec-paste-textarea');
-        const text = (pasteArea ? pasteArea.value : '') || window.rec_rawStatementText || '';
+        const text = (overrideText !== null && overrideText !== undefined)
+            ? String(overrideText)
+            : ((pasteArea ? pasteArea.value : '') || window.rec_rawStatementText || '');
         if (!text.trim()) {
             if (!silent) showToast('⚠️ Vui lòng dán nội dung sao kê vào ô trước!', true);
             return [];
         }
 
-        if (!silent) showToast('🤖 Gemini AI đang tự động bóc tách sao kê ngân hàng...');
+        const seq = (window._recAiParseSeq = (window._recAiParseSeq || 0) + 1);
+        const prevBox = document.getElementById('rec-preview-box');
+        const prevCount = document.getElementById('rec-preview-count');
+        if (prevBox) prevBox.classList.remove('hidden');
+        if (prevCount) prevCount.innerHTML = `<span class="text-purple-600 animate-pulse text-[10px]">🤖 Gemini AI đang đọc${overrideFileName ? ' ' + escapeHtml(overrideFileName) : ' sao kê'}...</span>`;
+        if (!silent) showToast('🤖 Gemini AI đang bóc tách sao kê ngân hàng...');
+
+        const wInfo = (typeof getReconcileSelectedWallet === 'function') ? getReconcileSelectedWallet() : { walletName: '' };
+        const isCredit = isSelectedWalletCredit();
 
         try {
             let res;
+            const reqPayload = { rawText: text, isCredit, walletName: wInfo.walletName || '' };
             if (typeof callServerMasterRouter === 'function') {
-                res = await callServerMasterRouter({ action: 'aiParseBankStatement', args: [{ rawText: text, isCredit: isSelectedWalletCredit() }] });
+                res = await callServerMasterRouter({ action: 'aiParseBankStatement', args: [reqPayload] });
             } else {
                 const resp = await fetch('/api/gas', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'Authorization': t1_getApiAuthHeader() },
-                    body: JSON.stringify({ action: 'aiParseBankStatement', args: [{ rawText: text, isCredit: isSelectedWalletCredit() }] })
+                    body: JSON.stringify({ action: 'aiParseBankStatement', args: [reqPayload] })
                 });
                 res = await resp.json();
             }
 
+            if (seq !== window._recAiParseSeq) return [];
+
             if (res && res.success && Array.isArray(res.items) && res.items.length > 0) {
+                if (res.statementClosingBalance !== undefined && res.statementClosingBalance !== null && !isNaN(Number(res.statementClosingBalance))) {
+                    res.items.statementClosingBalance = Number(res.statementClosingBalance);
+                }
                 window.rec_currentParsedEntries = res.items;
-                window.rec_currentSource = 'AI_PASTE';
+                window.rec_currentSource = overrideFileName ? 'FILE' : 'AI_PASTE';
                 updateReconcilePreview(res.items);
-                showToast(res.message || `✅ AI đã bóc tách thành công ${res.items.length} giao dịch!`);
+                showToast(res.message || `🤖 AI đã bóc tách thành công ${res.items.length} giao dịch!`);
                 return res.items;
-            } else {
-                if (!silent) showToast('❌ ' + (res?.message || 'AI không nhận diện được giao dịch nào trong sao kê này.'), true);
-                return [];
             }
         } catch (err) {
             console.error('t1_aiParseStatement error:', err);
-            if (!silent) showToast('❌ Lỗi kết nối AI: ' + (err.message || err), true);
-            return [];
         }
+
+        if (seq !== window._recAiParseSeq) return [];
+
+        // Dự phòng Regex nếu AI lỗi mạng hoặc không đọc được
+        const tplMode = overrideFileName ? 'FILE' : 'PASTE';
+        const fallbackEntries = parseBankStatementRaw(text, isCredit, getSelectedWalletStatementTemplate(tplMode));
+        if (fallbackEntries && fallbackEntries.length > 0) {
+            window.rec_currentParsedEntries = fallbackEntries;
+            updateReconcilePreview(fallbackEntries);
+            if (!silent) showToast(`✅ Đã đọc ${fallbackEntries.length} giao dịch (dự phòng Regex).`);
+            return fallbackEntries;
+        }
+
+        updateReconcilePreview([]);
+        if (!silent) showToast('❌ AI không nhận diện được giao dịch nào trong sao kê này.', true);
+        return [];
     };
 
     function getSelectedWalletStatementTemplate(mode = 'PASTE') {
@@ -16357,26 +16404,15 @@ Ví dụ:
         let entries = window.rec_currentParsedEntries || [];
         const rawContent = window.rec_rawStatementText || (document.getElementById('rec-paste-textarea') ? document.getElementById('rec-paste-textarea').value : '');
 
-        // 1. Nếu entries chưa có, thử parse bằng bộ lọc regex thông thường
-        if (entries.length === 0 && rawContent && rawContent.trim()) {
-            const isCredit = isSelectedWalletCredit();
-            const tplMode = (window.rec_currentSource === 'FILE') ? 'FILE' : 'PASTE';
-            entries = parseBankStatementRaw(rawContent, isCredit, getSelectedWalletStatementTemplate(tplMode));
-            if (entries && entries.length > 0) {
-                window.rec_currentParsedEntries = entries;
-                updateReconcilePreview(entries);
-            }
-        }
-
-        // 2. NẾU VẪN CHƯA CÓ GIAO DỊCH VÀ CÓ DỮ LIỆU SAO KÊ: TỰ ĐỘNG GỌI GEMINI AI BÓC TÁCH NGAY
-        if ((!entries || entries.length === 0) && rawContent && rawContent.trim()) {
-            showToast("🤖 Đang tự động dùng AI bóc tách sao kê ngân hàng...");
+        // 1. Luôn ưu tiên Gemini AI bóc tách sao kê trước (tự fallback Regex bên trong nếu AI lỗi)
+        if ((!entries || entries.length === 0) && rawContent && rawContent.trim() && !rawContent.startsWith('FILE:')) {
+            clearTimeout(window._recAiAutoDebounce);
             const btnStart = document.getElementById('btn-start-reconcile');
             const txtStart = document.getElementById('txt-start-reconcile');
             if (btnStart) btnStart.disabled = true;
             if (txtStart) txtStart.textContent = "⏳ AI đang bóc tách sao kê...";
             try {
-                await t1_aiParseStatement(false);
+                await t1_aiParseStatement(false, rawContent);
                 entries = window.rec_currentParsedEntries || [];
             } catch (errAi) {
                 console.error("AI auto-parse error on reconcile:", errAi);
