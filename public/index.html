@@ -3533,9 +3533,16 @@ Ví dụ:
       <div id="cw-bank-header" class="bg-blue-50/80 border border-blue-200 rounded-xl p-2 mb-2 text-[11px] shrink-0"></div>
 
       <!-- Ô tìm kiếm -->
-      <div class="flex gap-1.5 mb-2 shrink-0">
-        <input type="text" id="cw-search-input" oninput="cw_onSearchInput()" placeholder="🔍 Tìm tên hàng (VD: EB06), số tiền, tên thẻ..." class="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-violet-500 focus:bg-white transition" />
+      <div class="flex gap-1.5 mb-1.5 shrink-0">
+        <input type="text" id="cw-search-input" oninput="cw_onSearchInput()" placeholder="🔍 Tìm tên hàng (VD: EB06), số tiền..." class="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-violet-500 focus:bg-white transition" />
         <button type="button" onclick="cw_loadCandidates(true)" class="px-2.5 py-1.5 bg-violet-100 hover:bg-violet-200 text-violet-800 rounded-lg text-[11px] font-bold transition cursor-pointer shrink-0">Tìm</button>
+      </div>
+      <div class="flex items-center justify-between mb-2 px-0.5 shrink-0">
+        <span class="text-[10px] text-slate-500 font-semibold">Mặc định chỉ hiện đơn ở <b class="text-violet-700">thẻ chưa rõ / thẻ tạm</b></span>
+        <label class="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 cursor-pointer select-none">
+          <input type="checkbox" id="cw-include-all-wallets" onchange="cw_loadCandidates(false)" class="rounded border-slate-300 text-violet-600 focus:ring-violet-500 cursor-pointer" />
+          <span>Hiện cả thẻ khác</span>
+        </label>
       </div>
 
       <!-- Danh sách đơn từ các thẻ/ví khác -->
@@ -18503,6 +18510,8 @@ Ví dụ:
 
         const searchEl = document.getElementById('cw-search-input');
         if (searchEl) searchEl.value = '';
+        const incAllEl = document.getElementById('cw-include-all-wallets');
+        if (incAllEl) incAllEl.checked = false;
         const panelEl = document.getElementById('cw-action-panel');
         if (panelEl) panelEl.classList.add('hidden');
 
@@ -18522,9 +18531,10 @@ Ví dụ:
         if (!listEl) return;
         const st = window._cw_state;
         const q = String(document.getElementById('cw-search-input')?.value || '').trim();
+        const includeAll = Boolean(document.getElementById('cw-include-all-wallets')?.checked);
         const bankAmt = Math.round(Math.abs(Number(st.bankItem?.amount || 0)));
 
-        listEl.innerHTML = '<div class="text-center py-6 text-xs text-slate-400 animate-pulse">⏳ Đang tìm đơn ở các thẻ/ví khác...</div>';
+        listEl.innerHTML = `<div class="text-center py-6 text-xs text-slate-400 animate-pulse">⏳ Đang tìm đơn ${includeAll ? 'ở các thẻ/ví khác' : 'ở thẻ chưa xác định'}...</div>`;
         try {
             const token = localStorage.getItem('FIN_SESSION_TOKEN') || window.CURRENT_SESSION_TOKEN || '';
             const resp = await fetch('/api/gas', {
@@ -18539,7 +18549,8 @@ Ví dụ:
                         targetWalletId: st.targetWalletId,
                         targetWalletName: st.targetWalletName,
                         amount: bankAmt,
-                        query: q
+                        query: q,
+                        onlyUnknown: !includeAll
                     }]
                 })
             });
@@ -18563,7 +18574,10 @@ Ví dụ:
         const items = st.candidates || [];
 
         if (items.length === 0) {
-            listEl.innerHTML = '<div class="text-center py-6 text-xs text-slate-400 italic">Không tìm thấy đơn nào ở thẻ/ví khác. Thử gõ tên sản phẩm (VD: EB06) hoặc số tiền.</div>';
+            const includeAll = Boolean(document.getElementById('cw-include-all-wallets')?.checked);
+            listEl.innerHTML = includeAll
+                ? '<div class="text-center py-6 text-xs text-slate-400 italic">Không tìm thấy đơn nào ở thẻ/ví khác. Thử gõ tên sản phẩm (VD: EB06) hoặc số tiền.</div>'
+                : '<div class="text-center py-6 text-xs text-slate-400 italic">Không có đơn nào ở thẻ chưa rõ / thẻ tạm. Tích <b>"Hiện cả thẻ khác"</b> ở trên nếu cần chuyển từ thẻ khác sang.</div>';
             return;
         }
 

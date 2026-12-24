@@ -18380,6 +18380,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         const targetAmt = Math.round(Math.abs(Number(payload.amount || 0)));
         const q = String(payload.query || '').trim().toLowerCase();
         const qDigits = q.replace(/[,.\s¥￥]/g, '');
+        const onlyUnknown = payload.onlyUnknown !== false;
 
         const targetW = (targetWId || targetWName) ? await findWalletByOrderName(sql, { walletId: targetWId, walletName: targetWName }) : null;
         const tIdLow = String(targetW?.id || targetWId || '').trim().toLowerCase();
@@ -18422,11 +18423,14 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           if (cleanN && wById.has(cleanN)) return wById.get(cleanN).name;
           return cleanN || cleanId || 'Không rõ ví';
         };
+        const isUnknownWalletName = (name) => /chưa rõ|chua ro|chưa xác định|chua xac dinh|không rõ|khong ro|tạm|tam/i.test(String(name || ''));
 
         const results = [];
         for (const o of (poRows || [])) {
           const wNameRes = resolveWName(o.wallet_id, o.wallet_name);
           if (isSameTarget(o.wallet_id, wNameRes)) continue;
+          const isTempWallet = isUnknownWalletName(wNameRes);
+          if (onlyUnknown && !isTempWallet) continue;
           const totalAmt = Math.round(Math.abs(Number(o.total_amount || 0)));
           const qty = Math.max(1, Number(o.quantity || 1));
           const unitPrice = Math.round(Number(o.unit_price || 0)) || (qty > 0 ? Math.round(totalAmt / qty) : totalAmt);
@@ -18448,7 +18452,6 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           } else if (canSplit && qty > 1 && unitPrice > 0) {
             suggestedSplitQty = Math.min(qty - 1, Math.max(1, Math.round(targetAmt / unitPrice)));
           }
-          const isTempWallet = /chưa rõ|chua ro|tạm|tam/i.test(wNameRes);
           const score = (exactMatch ? 1000 : (cleanMultiple ? 700 : (canSplit ? 300 : 0))) + (isTempWallet ? 50 : 0);
 
           results.push({
@@ -18477,6 +18480,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         for (const f of (famRows || [])) {
           const wNameRes = resolveWName(f.wallet_id, f.wallet_name);
           if (isSameTarget(f.wallet_id, wNameRes)) continue;
+          const isTempWallet = isUnknownWalletName(wNameRes);
+          if (onlyUnknown && !isTempWallet) continue;
           const amt = Math.round(Math.abs(Number(f.amount || 0)));
           const dateFmt = formatYMDToDDMMYYYY(f.date);
           const exactMatch = targetAmt > 0 && Math.abs(amt - targetAmt) <= 1;
