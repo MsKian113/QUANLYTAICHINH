@@ -2814,6 +2814,34 @@
               <select id="rec-wallet-select" class="hidden" onchange="onReconcileWalletChange()"></select>
             </div>
           </div>
+
+          <div id="rec-stmt-month-row" class="flex items-center gap-2">
+            <label class="text-[11px] font-bold text-indigo-700 shrink-0 whitespace-nowrap">Kỳ sao kê:</label>
+            <div class="flex items-center gap-1.5 flex-1">
+              <select id="rec-stmt-month" class="flex-1 bg-indigo-50/70 border border-indigo-200 text-indigo-900 text-xs font-bold rounded-xl px-2.5 py-1.5 outline-none focus:border-indigo-400 cursor-pointer">
+                <option value="1">Tháng 1</option>
+                <option value="2">Tháng 2</option>
+                <option value="3">Tháng 3</option>
+                <option value="4">Tháng 4</option>
+                <option value="5">Tháng 5</option>
+                <option value="6">Tháng 6</option>
+                <option value="7">Tháng 7</option>
+                <option value="8">Tháng 8</option>
+                <option value="9">Tháng 9</option>
+                <option value="10">Tháng 10</option>
+                <option value="11">Tháng 11</option>
+                <option value="12">Tháng 12</option>
+              </select>
+              <select id="rec-stmt-year" class="w-24 bg-indigo-50/70 border border-indigo-200 text-indigo-900 text-xs font-bold rounded-xl px-2.5 py-1.5 outline-none focus:border-indigo-400 cursor-pointer">
+                <option value="2024">2024</option>
+                <option value="2025">2025</option>
+                <option value="2026">2026</option>
+                <option value="2027">2027</option>
+                <option value="2028">2028</option>
+                <option value="2029">2029</option>
+              </select>
+            </div>
+          </div>
         </div>
 
         <!-- CARD NHẬP DỮ LIỆU SAO KÊ -->
@@ -15120,7 +15148,46 @@ Ví dụ:
         onReconcileWalletChange();
     }
 
+    function initReconcileStatementMonth(forceToday = false) {
+        const mEl = document.getElementById('rec-stmt-month');
+        const yEl = document.getElementById('rec-stmt-year');
+        if (!mEl || !yEl) return;
+        if (!forceToday && mEl.dataset.initialized === '1') return;
+        const jstNow = new Date(Date.now() + 9 * 3600000);
+        const curM = String(jstNow.getUTCMonth() + 1);
+        const curY = String(jstNow.getUTCFullYear());
+        if (!Array.from(yEl.options).some(o => o.value === curY)) {
+            const opt = document.createElement('option');
+            opt.value = curY;
+            opt.textContent = curY;
+            yEl.appendChild(opt);
+        }
+        mEl.value = curM;
+        yEl.value = curY;
+        mEl.dataset.initialized = '1';
+    }
+    window.initReconcileStatementMonth = initReconcileStatementMonth;
+
+    function getReconcileSelectedStatementYM() {
+        initReconcileStatementMonth(false);
+        const mEl = document.getElementById('rec-stmt-month');
+        const yEl = document.getElementById('rec-stmt-year');
+        if (!mEl || !yEl) return '';
+        const m = parseInt(mEl.value, 10);
+        const y = parseInt(yEl.value, 10);
+        if (isNaN(m) || isNaN(y)) return '';
+        return `${y}-${String(m).padStart(2, '0')}`;
+    }
+    window.getReconcileSelectedStatementYM = getReconcileSelectedStatementYM;
+
+    function getReconcileSelectedStatementDate() {
+        const ym = getReconcileSelectedStatementYM();
+        return ym ? (ym + '-01') : '';
+    }
+    window.getReconcileSelectedStatementDate = getReconcileSelectedStatementDate;
+
     function onReconcileWalletChange() {
+        initReconcileStatementMonth(false);
         const sel = document.getElementById('rec-wallet-select');
         const balEl = document.getElementById('rec-wallet-balance');
         const badgeEl = document.getElementById('rec-wallet-type-badge');
@@ -18585,6 +18652,7 @@ Ví dụ:
                         targetWalletName: st.targetWalletName,
                         splitAmount: moveAmt,
                         splitQty: moveQty,
+                        statementDate: (typeof getReconcileSelectedStatementDate === 'function') ? getReconcileSelectedStatementDate() : '',
                         bankEntry: st.bankItem,
                         bankEntries: Array.isArray(st.bankItems) && st.bankItems.length > 0 ? st.bankItems : [st.bankItem]
                     }]
@@ -18961,6 +19029,12 @@ Ví dụ:
         }
         applyReconcileWalletToInput('add-source', item);
         if (typeof onTab2SourceChange === 'function') onTab2SourceChange('add-source');
+        const recYm = (typeof getReconcileSelectedStatementYM === 'function') ? getReconcileSelectedStatementYM() : '';
+        const stmtInput = document.getElementById('add-statement-date');
+        const srcNameVal = document.getElementById('add-source')?.value || '';
+        if (recYm && stmtInput && isCreditCardWalletClient(srcNameVal)) {
+            stmtInput.value = recYm;
+        }
     }
 
     function isCreditCardWalletClient(walletName) {

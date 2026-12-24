@@ -18478,7 +18478,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           const moveAmount = reqSplitAmt > 0 ? Math.min(origTotal, reqSplitAmt) : origTotal;
           const isFullMove = (moveAmount >= origTotal) || (origQty > 1 && reqSplitQty >= origQty);
           const effectiveDate = normalizeDateToYMD(bankEntry?.ymd || bankEntry?.date) || normalizeDateToYMD(orig.date) || orig.date;
-          const targetStmtDate = targetIsCredit ? (getCardDefaultPaymentStatementMonth(effectiveDate, targetW.closing_date) + '-01') : '';
+          const explicitStmtDate = normalizeStatementDateIso(payload.statementDate || payload.statement_date || '');
+          const targetStmtDate = targetIsCredit ? (explicitStmtDate || (getCardDefaultPaymentStatementMonth(effectiveDate, targetW.closing_date) + '-01')) : '';
           matchedAppDate = formatYMDToDDMMYYYY(effectiveDate);
           matchedAppAmt = moveAmount;
 
@@ -18609,7 +18610,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           const isThu = String(orig.type || '').toLowerCase() === 'thu';
           const oldWRef = { walletId: String(orig.wallet_id || ''), walletName: String(orig.wallet_name || '') };
           const targetWRef = { walletId: String(targetW.id), walletName: String(targetW.name) };
-          const targetStmtDate = targetIsCredit ? (getCardDefaultPaymentStatementMonth(orig.date, targetW.closing_date) + '-01') : '';
+          const explicitFamStmt = normalizeStatementDateIso(payload.statementDate || payload.statement_date || '');
+          const targetStmtDate = targetIsCredit ? (explicitFamStmt || (getCardDefaultPaymentStatementMonth(orig.date, targetW.closing_date) + '-01')) : '';
           matchedAppId = String(orig.id);
           matchedAppDate = formatYMDToDDMMYYYY(orig.date);
           matchedAppAmt = amt;
