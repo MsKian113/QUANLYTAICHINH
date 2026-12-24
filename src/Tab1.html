@@ -15044,19 +15044,24 @@ Ví dụ:
         const wInfo = getReconcileSelectedWallet();
         const walletId = (window.rec_lastResult && window.rec_lastResult.walletId) || wInfo.walletId || '';
         const walletName = (window.rec_lastResult && window.rec_lastResult.walletName) || wInfo.walletName || '';
-        const found = ((window.rec_lastResult && window.rec_lastResult.missingInBank) || []).find(a => a.id === appId);
+        const found = ((window.rec_lastResult && window.rec_lastResult.missingInBank) || []).find(a => String(a.id) === String(appId));
 
         showToast("⏳ Đang bỏ qua giao dịch trên App...", false);
         if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.skipAppTransaction === 'function') {
             google.script.run
                 .withSuccessHandler(function(res) {
+                    if (res && res.success === false) {
+                        showToast("❌ " + (res.message || "Không thể bỏ qua giao dịch!"), true);
+                        return;
+                    }
                     showToast("✅ Đã bỏ qua giao dịch trên App!");
                     if (window.rec_lastResult) {
-                        const fIdx = (window.rec_lastResult.missingInBank || []).findIndex(a => a.id === appId);
-                        if (fIdx >= 0) window.rec_lastResult.missingInBank.splice(fIdx, 1);
+                        const list = window.rec_lastResult.missingInBank || [];
+                        const fIdx = list.findIndex(a => String(a.id) === String(appId));
+                        if (fIdx >= 0) list.splice(fIdx, 1);
                         window.rec_lastResult.summary = window.rec_lastResult.summary || {};
-                        window.rec_lastResult.summary.missingInBankCount = (window.rec_lastResult.missingInBank || []).length;
-                        renderMissingBankList(window.rec_lastResult.missingInBank || []);
+                        window.rec_lastResult.summary.missingInBankCount = list.length;
+                        renderReconciliationResults(window.rec_lastResult);
                     }
                 })
                 .withFailureHandler(function(err) {
