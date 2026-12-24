@@ -6156,16 +6156,69 @@ async function syncReconciledCreditStatementDate(sql, targetWallet, rawAppIds, s
       .filter(s => s && !s.startsWith('PREV_CP_') && !s.startsWith('OFFSET_') && s !== 'SKIP')
       .forEach(s => idSet.add(s));
   });
-  const ids = Array.from(idSet);
+  let ids = Array.from(idSet);
   if (ids.length === 0) return 0;
 
   const wIdLow = String(targetWallet.id || '').trim().toLowerCase();
   const wNameLow = String(targetWallet.name || '').trim().toLowerCase();
 
+  // Mở rộng thêm order_id nếu appId truyền vào là LED-... từ wallet_ledger
+  const ledOrderRows = await sql`
+    SELECT order_id FROM wallet_ledger
+    WHERE CAST(id AS TEXT) = ANY(${ids})
+      AND COALESCE(order_id, '') <> ''
+  `.catch(() => []);
+  (ledOrderRows || []).forEach(r => {
+    const oid = String(r.order_id || '').trim();
+    if (oid) idSet.add(oid);
+  });
+  ids = Array.from(idSet);
+
+  // Tìm các đơn Pre-Order đang chờ trừ thẻ để tự động chốt thành Đã lên sao kê (HOAN_TAT)
+  const [prePoRows, preFamRows] = await Promise.all([
+    sql`
+      SELECT id, total_amount FROM business_orders
+      WHERE CAST(id AS TEXT) = ANY(${ids})
+        AND (UPPER(COALESCE(status, '')) LIKE '%PRE%' OR UPPER(COALESCE(status, '')) LIKE '%CHO_TRU%')
+        AND (
+          (${wIdLow !== ''} AND LOWER(TRIM(COALESCE(wallet_id, ''))) = ${wIdLow})
+          OR (${wNameLow !== ''} AND LOWER(TRIM(COALESCE(wallet_name, ''))) = ${wNameLow})
+        )
+    `.catch(() => []),
+    sql`
+      SELECT id, amount FROM family_transactions
+      WHERE CAST(id AS TEXT) = ANY(${ids})
+        AND (UPPER(COALESCE(status, '')) LIKE '%PRE%' OR UPPER(COALESCE(status, '')) LIKE '%CHO_TRU%')
+        AND (
+          (${wIdLow !== ''} AND LOWER(TRIM(COALESCE(wallet_id, ''))) = ${wIdLow})
+          OR (${wNameLow !== ''} AND LOWER(TRIM(COALESCE(wallet_name, ''))) = ${wNameLow})
+        )
+    `.catch(() => [])
+  ]);
+
+  let promotedAmt = 0;
+  (prePoRows || []).forEach(r => { promotedAmt += Math.round(Math.abs(Number(r.total_amount || 0))); });
+  (preFamRows || []).forEach(r => { promotedAmt += Math.round(Math.abs(Number(r.amount || 0))); });
+
   await Promise.all([
     sql`
       UPDATE wallet_ledger
-      SET statement_date = ${stmtIso}
+      SET statement_date = ${stmtIso},
+          status = CASE
+            WHEN UPPER(COALESCE(status, '')) IN ('PENDING', 'PRE_ORDER', 'PREORDER', 'CHO_TRU_THE')
+              OR UPPER(COALESCE(event_type, '')) = 'PREORDER_HOLD'
+              OR UPPER(COALESCE(effect_type, '')) = 'PREORDER_HOLD'
+            THEN 'POSTED'
+            ELSE status
+          END,
+          event_type = CASE
+            WHEN UPPER(COALESCE(event_type, '')) = 'PREORDER_HOLD' THEN 'PURCHASE_CHARGE'
+            ELSE event_type
+          END,
+          effect_type = CASE
+            WHEN UPPER(COALESCE(effect_type, '')) = 'PREORDER_HOLD' THEN 'CARD_DEBT'
+            ELSE effect_type
+          END
       WHERE (CAST(id AS TEXT) = ANY(${ids}) OR CAST(COALESCE(order_id, '') AS TEXT) = ANY(${ids}))
         AND UPPER(COALESCE(event_type, '')) NOT IN ('CARD_SETTLE', 'CARD_PAYMENT')
         AND (
@@ -6175,7 +6228,16 @@ async function syncReconciledCreditStatementDate(sql, targetWallet, rawAppIds, s
     `.catch(e => console.error('syncReconciledCreditStatementDate wallet_ledger err:', e)),
     sql`
       UPDATE business_orders
-      SET statement_date = ${stmtIso}
+      SET statement_date = ${stmtIso},
+          status = CASE
+            WHEN UPPER(COALESCE(status, '')) LIKE '%PRE%' OR UPPER(COALESCE(status, '')) LIKE '%CHO_TRU%' THEN 'HOAN_TAT'
+            ELSE status
+          END,
+          note = CASE
+            WHEN UPPER(COALESCE(status, '')) LIKE '%PRE%' OR UPPER(COALESCE(status, '')) LIKE '%CHO_TRU%'
+            THEN TRIM(REGEXP_REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(COALESCE(note, ''), '\\[Pre-order/Chờ trừ thẻ\\]', '', 'gi'), '\\[Pre-order/Chờ sao kê\\]', '', 'gi'), '\\[Pre-order\\]', '', 'gi'))
+            ELSE note
+          END
       WHERE CAST(id AS TEXT) = ANY(${ids})
         AND (
           (${wIdLow !== ''} AND LOWER(TRIM(COALESCE(wallet_id, ''))) = ${wIdLow})
@@ -6184,7 +6246,11 @@ async function syncReconciledCreditStatementDate(sql, targetWallet, rawAppIds, s
     `.catch(e => console.error('syncReconciledCreditStatementDate business_orders err:', e)),
     sql`
       UPDATE family_transactions
-      SET statement_date = ${stmtIso}
+      SET statement_date = ${stmtIso},
+          status = CASE
+            WHEN UPPER(COALESCE(status, '')) LIKE '%PRE%' OR UPPER(COALESCE(status, '')) LIKE '%CHO_TRU%' THEN 'HOAN_TAT'
+            ELSE status
+          END
       WHERE CAST(id AS TEXT) = ANY(${ids})
         AND (
           (${wIdLow !== ''} AND LOWER(TRIM(COALESCE(wallet_id, ''))) = ${wIdLow})
@@ -6192,6 +6258,19 @@ async function syncReconciledCreditStatementDate(sql, targetWallet, rawAppIds, s
         )
     `.catch(e => console.error('syncReconciledCreditStatementDate family_transactions err:', e))
   ]);
+
+  if (promotedAmt > 0 && targetWallet.id) {
+    const wRows = await sql`SELECT id, credit_limit, preorder, debt, current_balance FROM wallets WHERE id = ${targetWallet.id} LIMIT 1`.catch(() => []);
+    if (wRows && wRows.length > 0) {
+      const wCur = wRows[0];
+      const limit = Number(wCur.credit_limit || 0);
+      const newPre = Math.max(0, Number(wCur.preorder || 0) - promotedAmt);
+      const newDebt = Math.max(0, Number(wCur.debt || 0) + promotedAmt);
+      const newBal = limit > 0 ? Math.max(0, limit - newDebt - newPre) : Number(wCur.current_balance || 0);
+      await sql`UPDATE wallets SET preorder = ${newPre}, debt = ${newDebt}, current_balance = ${newBal} WHERE id = ${wCur.id}`.catch(() => {});
+    }
+  }
+
   return ids.length;
 }
 
@@ -18576,7 +18655,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           const origTotal = Math.round(Math.abs(Number(orig.total_amount || 0)));
           const origQty = Math.max(1, Number(orig.quantity || 1));
           const origRem = Math.max(0, Number(orig.inventory_remaining !== undefined && orig.inventory_remaining !== null ? orig.inventory_remaining : origQty));
-          const isPreOrder = String(orig.status || '').toUpperCase().includes('PRE');
+          const isPreOrder = String(orig.status || '').toUpperCase().includes('PRE') || String(orig.status || '').toUpperCase().includes('CHO_TRU');
+          const cleanNoteNoPre = String(orig.note || '').replace(/\[Pre-order\/Chờ trừ thẻ\]|\[Pre-order\/Chờ sao kê\]|\[Pre-order\]/gi, '').trim();
           const oldWRef = { walletId: String(orig.wallet_id || ''), walletName: String(orig.wallet_name || '') };
           const targetWRef = { walletId: String(targetW.id), walletName: String(targetW.name) };
           const moveAmount = reqSplitAmt > 0 ? Math.min(origTotal, reqSplitAmt) : origTotal;
@@ -18595,19 +18675,23 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               UPDATE business_orders
               SET wallet_id = ${String(targetW.id)},
                   wallet_name = ${String(targetW.name)},
-                  statement_date = ${targetStmtDate || orig.statement_date || ''}
+                  statement_date = ${targetStmtDate || orig.statement_date || ''},
+                  status = 'HOAN_TAT',
+                  note = ${cleanNoteNoPre}
               WHERE id = ${orig.id}
             `;
             await adjustWalletForPurchaseOrder(sql, oldWRef, origTotal, isPreOrder, -1);
-            await adjustWalletForPurchaseOrder(sql, targetWRef, origTotal, isPreOrder, +1);
+            await adjustWalletForPurchaseOrder(sql, targetWRef, origTotal, false, +1);
 
             const ledUpdated = await sql`
               UPDATE wallet_ledger
               SET wallet_id = ${String(targetW.id)},
                   wallet_name = ${String(targetW.name)},
                   statement_date = ${targetStmtDate || orig.statement_date || ''},
+                  event_type = 'PURCHASE_CHARGE',
+                  status = 'POSTED',
                   direction = ${targetIsCredit ? 'INCREASE' : 'OUT'},
-                  effect_type = ${isPreOrder ? 'PREORDER_HOLD' : (targetIsCredit ? 'CARD_DEBT' : 'CASH')}
+                  effect_type = ${targetIsCredit ? 'CARD_DEBT' : 'CASH'}
               WHERE order_id = ${orig.id}
               RETURNING id
             `.catch(() => []);
@@ -18617,12 +18701,12 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
                 statementDate: targetStmtDate,
                 walletId: String(targetW.id),
                 walletName: String(targetW.name),
-                eventType: isPreOrder ? 'PREORDER_HOLD' : 'PURCHASE_CHARGE',
-                effectType: isPreOrder ? 'PREORDER_HOLD' : (targetIsCredit ? 'CARD_DEBT' : 'CASH'),
+                eventType: 'PURCHASE_CHARGE',
+                effectType: targetIsCredit ? 'CARD_DEBT' : 'CASH',
                 amount: origTotal,
                 note: `[Mua hàng] - ${orig.product_name || ''}`,
                 orderId: String(orig.id),
-                status: isPreOrder ? 'PENDING' : 'POSTED',
+                status: 'POSTED',
                 direction: targetIsCredit ? 'INCREASE' : 'OUT',
                 sourceModule: 'Purchase'
               });
@@ -18648,7 +18732,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
             }
 
             const newId = `${String(orig.id)}_S${String(Date.now()).slice(-4)}`;
-            const splitNote = `${String(orig.note || '').trim()}${orig.note ? ' ' : ''}[Tách từ ${orig.id}]`.trim();
+            const splitNote = `${cleanNoteNoPre}${cleanNoteNoPre ? ' ' : ''}[Tách từ ${orig.id}]`.trim();
             matchedAppId = newId;
             matchedAppNote = `[Mua hàng] - ${orig.product_name || ''} (${moveQty})`;
 
@@ -18674,7 +18758,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               ) VALUES (
                 ${newId}, ${effectiveDate}, ${orig.warehouse || ''}, ${orig.warehouse_id || ''},
                 ${orig.product_name || ''}, ${moveQty}, ${moveUnitPrice}, ${moveAmount},
-                ${moveRem}, ${String(targetW.id)}, ${String(targetW.name)}, ${orig.status || 'HOAN_TAT'},
+                ${moveRem}, ${String(targetW.id)}, ${String(targetW.name)}, 'HOAN_TAT',
                 ${splitNote}, ${orig.order_status || 'DA_NHAP'},
                 ${orig.shop || ''}, ${orig.shop_id || ''}, ${orig.account || ''}, ${orig.account_id || ''},
                 ${targetStmtDate || ''}, false
@@ -18686,18 +18770,18 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               statementDate: targetStmtDate,
               walletId: String(targetW.id),
               walletName: String(targetW.name),
-              eventType: isPreOrder ? 'PREORDER_HOLD' : 'PURCHASE_CHARGE',
-              effectType: isPreOrder ? 'PREORDER_HOLD' : (targetIsCredit ? 'CARD_DEBT' : 'CASH'),
+              eventType: 'PURCHASE_CHARGE',
+              effectType: targetIsCredit ? 'CARD_DEBT' : 'CASH',
               amount: moveAmount,
               note: `[Mua hàng] - ${orig.product_name || ''} (${moveQty} tách)`,
               orderId: newId,
-              status: isPreOrder ? 'PENDING' : 'POSTED',
+              status: 'POSTED',
               direction: targetIsCredit ? 'INCREASE' : 'OUT',
               sourceModule: 'Purchase'
             });
 
             await adjustWalletForPurchaseOrder(sql, oldWRef, moveAmount, isPreOrder, -1);
-            await adjustWalletForPurchaseOrder(sql, targetWRef, moveAmount, isPreOrder, +1);
+            await adjustWalletForPurchaseOrder(sql, targetWRef, moveAmount, false, +1);
           }
         } else if (sourceModule === 'Family') {
           const fRows = await sql`
