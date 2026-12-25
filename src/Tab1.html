@@ -14673,7 +14673,10 @@ Ví dụ:
         const wObj = (typeof window.findWalletObjByRef === 'function')
             ? window.findWalletObjByRef(info.walletName || '', info.walletId || '')
             : null;
-        const curAppBal = wObj ? (Number(wObj.current_balance ?? wObj.balance ?? 0) || 0) : Number(info.balance || 0);
+        const isCreditW = Boolean(wObj && String(wObj.type || '').toUpperCase() === 'CREDIT');
+        const curAppBal = wObj
+            ? (isCreditW ? (Number(wObj.debt ?? 0) || 0) : (Number(wObj.current_balance ?? wObj.balance ?? 0) || 0))
+            : Number(info.balance || 0);
         const cpDate = wObj ? (wObj.checkpoint_date || wObj.last_reconciled_date || info.dateStr || '') : (info.dateStr || '');
         const isCheckpoint = (info.mode === 'CHECKPOINT');
         const badgeCls = isCheckpoint
@@ -14681,7 +14684,7 @@ Ví dụ:
             : 'bg-indigo-50 border-indigo-200 text-indigo-900';
         const titleText = isCheckpoint ? '🔒 Đã Chốt Sao Kê Thành Công' : '💾 Đã Chốt Đối Soát Thành Công';
         const subLine = isCheckpoint
-            ? `Mốc chốt mới: <b>${escapeHtml(info.dateStr || cpDate)}</b> • Số dư chốt: <b>${Number(info.balance || 0).toLocaleString()} ¥</b>`
+            ? `Mốc chốt mới: <b>${escapeHtml(info.dateStr || cpDate)}</b> • ${isCreditW ? 'Dư nợ chốt' : 'Số dư chốt'}: <b>${Number(info.balance || 0).toLocaleString()} ¥</b>`
             : `Mã đợt: <b>${escapeHtml(info.batchId || '')}</b> • Ngày đối soát gần nhất: <b>${escapeHtml(cpDate || info.dateStr || '--')}</b>`;
 
         box.innerHTML = `
@@ -14691,9 +14694,9 @@ Ví dụ:
               <button type="button" onclick="document.getElementById('rec-post-action-summary').classList.add('hidden')" class="text-[11px] font-bold opacity-70 hover:opacity-100 cursor-pointer">Ẩn ✕</button>
             </div>
             <div class="text-[11px] space-y-1">
-              <div>Ví: <b>${escapeHtml(info.walletName || '')}</b></div>
+              <div>${isCreditW ? 'Thẻ' : 'Ví'}: <b>${escapeHtml(info.walletName || '')}</b></div>
               <div>${subLine}</div>
-              <div>Số dư App hiện tại: <b class="font-mono">${curAppBal.toLocaleString()} ¥</b> • Đã khớp: <b>${Number(info.matchedCount || 0)}</b> giao dịch</div>
+              <div>${isCreditW ? 'Dư nợ App hiện tại' : 'Số dư App hiện tại'}: <b class="font-mono">${curAppBal.toLocaleString()} ¥</b> • Đã khớp: <b>${Number(info.matchedCount || 0)}</b> giao dịch</div>
             </div>
           </div>`;
         box.classList.remove('hidden');
@@ -14848,7 +14851,9 @@ Ví dụ:
         let isCredit = false;
         if (wObj) {
             isCredit = (String(wObj.type || '').toUpperCase() === 'CREDIT');
-            appBal = Number(wObj.current_balance ?? wObj.balance ?? 0) || 0;
+            appBal = isCredit
+                ? (Number(wObj.debt ?? 0) || 0)
+                : (Number(wObj.current_balance ?? wObj.balance ?? 0) || 0);
         }
 
         // Lấy số dư ngân hàng thực tế: Ưu tiên số dư phát hiện từ sao kê / máy chủ > số dư App

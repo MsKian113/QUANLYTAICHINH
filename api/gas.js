@@ -18009,7 +18009,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
             const appIdsRaw = String(r.app_tx_id || '').trim();
             if (appIdsRaw) {
               appIdsRaw.split(',').forEach(part => {
-                const pid = part.trim();
+                const pid = part.replace(/#\d+$/, '').trim();
                 if (pid && !['SKIP_MATCHED', 'CREATE_FROM_TEMP', 'AUTO_SKIP'].includes(pid)) {
                   reconciledAppIds.add(pid);
                 }
@@ -18411,11 +18411,12 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         if (stmtBal === null && Array.isArray(parsedBankEntries) && parsedBankEntries.length > 0) {
           const entriesWithBal = parsedBankEntries.filter(b => b.balance !== null && !isNaN(b.balance));
           if (entriesWithBal.length > 0) {
+            const isDescBal = entriesWithBal.length >= 2 && entriesWithBal[0].ymd && entriesWithBal[entriesWithBal.length - 1].ymd && entriesWithBal[0].ymd > entriesWithBal[entriesWithBal.length - 1].ymd;
             const sortedByDate = [...entriesWithBal].sort((a, b) => {
               const aYmd = a.ymd || '';
               const bYmd = b.ymd || '';
               if (aYmd !== bYmd) return bYmd.localeCompare(aYmd);
-              return a.index - b.index;
+              return isDescBal ? (a.index - b.index) : (b.index - a.index);
             });
             stmtBal = sortedByDate[0].balance;
           }
@@ -18465,12 +18466,13 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           }
         }
 
+        const isCreditResW = String(w.type || '').toUpperCase() === 'CREDIT';
         return res.status(200).json({
           success: true,
           walletId: resolvedId,
           walletName: resolvedName,
           syncedStatementCount,
-          appBalance: Number(w.current_balance || 0),
+          appBalance: isCreditResW ? Number(w.debt || 0) : Number(w.current_balance || 0),
           bankBalance: stmtBal,
           checkpointInfo: cpYmd ? {
             date: formatYMDToDDMMYYYY(cpYmd),
@@ -18533,7 +18535,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         const payload = args[0] || {};
         const wId = String(payload.walletId || payload.wallet_id || payload.id || '').trim();
         const wName = String(payload.walletName || payload.name || '').trim();
-        const appTxId = String(payload.appTxId || '').trim();
+        const appTxId = String(payload.appTxId || '').replace(/#\d+$/, '').trim();
         const bankSig = String(payload.bankSignature || '').trim();
         const w = (wId || wName) ? await findWalletByOrderName(sql, { walletId: wId, walletName: wName }) : null;
         const wIdLow = String(w?.id || wId || '').trim().toLowerCase();
@@ -18541,7 +18543,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         const useAppId = appTxId && !['SKIP_MATCHED', 'CREATE_FROM_TEMP', 'AUTO_SKIP'].includes(appTxId);
 
         if (useAppId || bankSig) {
-          await sql`
+          const deletedRows = await sql`
             DELETE FROM bank_reconciliations
             WHERE (
               (${wIdLow === '' && wNameLow === ''})
@@ -18549,15 +18551,23 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               OR (COALESCE(TRIM(wallet_id), '') = '' AND ${wNameLow !== ''} AND LOWER(TRIM(COALESCE(wallet_name, ''))) = ${wNameLow})
             )
             AND (
-              (${useAppId} AND app_tx_id = ${appTxId})
+              (${useAppId} AND (app_tx_id = ${appTxId} OR app_tx_id LIKE ${appTxId + '#%'}))
               OR (${bankSig !== ''} AND bank_signature = ${bankSig})
             )
-          `;
-          if (bankSig) {
+            RETURNING bank_signature
+          `.catch(() => []);
+          const sigsToReset = new Set();
+          if (bankSig) sigsToReset.add(bankSig);
+          (deletedRows || []).forEach(r => {
+            const s = String(r.bank_signature || '').trim();
+            if (s) sigsToReset.add(s);
+          });
+          const sigArr = Array.from(sigsToReset);
+          if (sigArr.length > 0) {
             await sql`
               UPDATE temp_transactions
               SET status = 'PENDING'
-              WHERE sig = ${bankSig}
+              WHERE sig = ANY(${sigArr})
                 AND (${wIdLow === ''} OR LOWER(TRIM(COALESCE(wallet_id, ''))) = ${wIdLow} OR LOWER(TRIM(COALESCE(wallet_name, ''))) = ${wNameLow})
             `.catch(() => {});
           }
