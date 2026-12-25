@@ -15412,6 +15412,11 @@ Ví dụ:
             if (balEl) balEl.textContent = '0 ¥';
             if (badgeEl) badgeEl.textContent = '--';
         }
+        const stmtRowEl = document.getElementById('rec-stmt-month-row');
+        if (stmtRowEl) {
+            const isCreditWallet = Boolean(found && String(found.type || '').toUpperCase() === 'CREDIT');
+            stmtRowEl.classList.toggle('hidden', !isCreditWallet);
+        }
 
         if (window.rec_rawStatementText && !String(window.rec_rawStatementText).startsWith('FILE:')) {
             clearTimeout(window._recAiAutoDebounce);
