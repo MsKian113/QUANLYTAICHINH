@@ -2914,6 +2914,7 @@ async function reconcilePurchaseItemEdit(sql, id, updates, batchContext = null) 
     String(oldRow.date || '') !== String(newDate || '') ||
     String(oldRow.statement_date || '') !== String(newStmtDate || '') ||
     String(oldRow.product_name || '') !== String(newName || '') ||
+    String(oldRow.shop || '') !== String(newShop || '') ||
     oldIsPre !== newIsPre;
 
   if (ledgerNeedsUpdate) {
@@ -2967,20 +2968,27 @@ async function reconcilePurchaseItemEdit(sql, id, updates, batchContext = null) 
         ? await sql`SELECT id FROM wallet_ledger WHERE order_id = ${baseId} OR id = ${baseId} LIMIT 1`
         : [];
       if (itemLedRows.length > 0) {
-        await sql`
-          UPDATE wallet_ledger SET
-            transaction_date = ${newDate},
-            statement_date = ${newStmtDate},
-            amount = ${newTotal},
-            wallet_id = ${ledWalletId},
-            wallet_name = ${finalNewWalletName},
-            event_type = ${ledEvent},
-            effect_type = ${ledEffect},
-            status = ${ledStatus},
-            direction = ${ledDir},
-            note = ${ledNoteSingle}
-          WHERE order_id = ${id} OR id = ${id}
-        `;
+        if (!ledWalletId || newTotal <= 0) {
+          await sql`
+            UPDATE wallet_ledger SET status = 'DELETED', amount = 0
+            WHERE order_id = ${id} OR id = ${id}
+          `;
+        } else {
+          await sql`
+            UPDATE wallet_ledger SET
+              transaction_date = ${newDate},
+              statement_date = ${newStmtDate},
+              amount = ${newTotal},
+              wallet_id = ${ledWalletId},
+              wallet_name = ${finalNewWalletName},
+              event_type = ${ledEvent},
+              effect_type = ${ledEffect},
+              status = ${ledStatus},
+              direction = ${ledDir},
+              note = ${ledNoteSingle}
+            WHERE order_id = ${id} OR id = ${id}
+          `;
+        }
       } else if (baseLedRows.length > 0) {
         const sibSumRows = await sql`
           SELECT COALESCE(SUM(total_amount), 0) as sum_amt
@@ -3078,7 +3086,7 @@ async function upsertWalletLedgerEntry(sql, opts) {
     const existing = matchByWallet
       ? await sql`
           SELECT id FROM wallet_ledger
-          WHERE order_id = ${orderId}
+          WHERE (order_id = ${orderId} OR id = ${orderId})
             AND COALESCE(UPPER(status), '') NOT IN ('DELETED', 'CANCELLED', 'VOID', 'REVERSED')
             AND (LOWER(TRIM(COALESCE(wallet_id, ''))) = ${ledgerWalletId.toLowerCase()} OR LOWER(TRIM(COALESCE(wallet_name, ''))) = ${walletName.toLowerCase()})
           ORDER BY id DESC
@@ -3086,7 +3094,7 @@ async function upsertWalletLedgerEntry(sql, opts) {
         `.catch(() => [])
       : await sql`
           SELECT id FROM wallet_ledger
-          WHERE order_id = ${orderId}
+          WHERE (order_id = ${orderId} OR id = ${orderId})
             AND COALESCE(UPPER(status), '') NOT IN ('DELETED', 'CANCELLED', 'VOID', 'REVERSED')
           ORDER BY id DESC
           LIMIT 1
@@ -11865,176 +11873,11 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           }
         }
 
-        // 1. Kiểm tra và cập nhật wallet_ledger (Sổ Cái / Chi tiết thẻ)
-        let ledgerUpdated = false;
-        try {
-          const ledRows = await sql`
-            SELECT id, order_id, wallet_id, wallet_name, transaction_date, amount, note, statement_date, source_module, effect_type, event_type, direction, payment_group_id
-            FROM wallet_ledger
-            WHERE id = ${targetId} OR order_id = ${targetId}
-            LIMIT 1
-          `;
-          if (ledRows.length > 0) {
-            const led = ledRows[0];
-            const ledPgId = String(led.payment_group_id || '').trim();
-            const newStmt = isoStatementDate !== null ? isoStatementDate : (led.statement_date || '');
-            const newDate = (formData.date || formData.ngay) ? date : led.transaction_date;
-            const newNote = (formData.note !== undefined || formData.ghichu !== undefined) ? note : led.note;
-            const newAmt = ledPgId
-              ? Number(led.amount || 0)
-              : ((!isNaN(amount) && amount > 0) ? amount : Number(led.amount || 0));
-
-            const oldLedAmt = Number(led.amount || 0);
-            const amtDiff = ledPgId ? 0 : (newAmt - oldLedAmt);
-
-            if (ledPgId) {
-              await Promise.all([
-                sql`
-                  UPDATE business_orders SET
-                    statement_date = ${newStmt},
-                    date = ${newDate}
-                  WHERE payment_group_id = ${ledPgId} AND is_deleted = false
-                `.catch(() => {}),
-                sql`
-                  UPDATE family_transactions SET
-                    statement_date = ${newStmt},
-                    date = ${newDate}
-                  WHERE payment_group_id = ${ledPgId}
-                `.catch(() => {})
-              ]);
-              await syncPaymentGroupLedger(sql, ledPgId, {
-                date: newDate,
-                statementDate: newStmt,
-                commonNote: (formData.note !== undefined || formData.ghichu !== undefined) ? note : undefined
-              });
-              ledgerUpdated = true;
-            } else {
-              await sql`
-                UPDATE wallet_ledger SET
-                  transaction_date = ${newDate},
-                  amount = ${newAmt},
-                  note = ${newNote},
-                  statement_date = ${newStmt}
-                WHERE id = ${led.id}
-              `;
-              ledgerUpdated = true;
-
-              // Đồng bộ biến động số dư / nợ ví khi chỉnh sửa số tiền trên Sổ cái:
-              if (amtDiff !== 0) {
-                const evType = String(led.event_type || '').toUpperCase();
-                const effType = String(led.effect_type || '').toUpperCase();
-                const ledWId = String(led.wallet_id || '').trim();
-                const ledWName = String(led.wallet_name || '').trim();
-
-                // A. Tất toán thẻ tín dụng (CARD_SETTLE):
-                if (evType === 'CARD_SETTLE') {
-                  await sql`
-                    UPDATE wallets
-                    SET debt = GREATEST(0, debt - ${amtDiff})
-                    WHERE (${ledWId ? sql`id = ${ledWId}` : sql`1=0`} OR LOWER(TRIM(name)) = LOWER(TRIM(${ledWName})))
-                  `;
-                  if (led.order_id) {
-                    const pairedRows = await sql`
-                      SELECT id, wallet_id, wallet_name, amount
-                      FROM wallet_ledger
-                      WHERE order_id = ${led.order_id} AND id != ${led.id}
-                      LIMIT 1
-                    `.catch(() => []);
-                    if (pairedRows.length > 0) {
-                      const p = pairedRows[0];
-                      await sql`UPDATE wallet_ledger SET amount = ${newAmt}, transaction_date = ${newDate} WHERE id = ${p.id}`;
-                      await sql`
-                        UPDATE wallets
-                        SET current_balance = current_balance - ${amtDiff}
-                        WHERE (${p.wallet_id ? sql`id = ${p.wallet_id}` : sql`1=0`} OR LOWER(TRIM(name)) = LOWER(TRIM(${p.wallet_name})))
-                      `;
-                    }
-                    await sql`UPDATE family_transactions SET amount = ${newAmt}, date = ${newDate} WHERE id = ${led.order_id}`.catch(() => {});
-                  }
-                } else if (effType === 'CARD_DEBT') {
-                  const dir = String(led.direction || '').toUpperCase();
-                  const sign = (dir === 'DECREASE' || dir === 'OUT' || dir === '+') ? -1 : 1;
-                  const debtDelta = sign * amtDiff;
-                  await sql`
-                    UPDATE wallets
-                    SET debt = GREATEST(0, debt + ${debtDelta})
-                    WHERE (${ledWId ? sql`id = ${ledWId}` : sql`1=0`} OR LOWER(TRIM(name)) = LOWER(TRIM(${ledWName})))
-                  `;
-                } else if (effType === 'PREORDER_HOLD') {
-                  const dir = String(led.direction || '').toUpperCase();
-                  const sign = (dir === 'DECREASE' || dir === 'OUT' || dir === '+') ? -1 : 1;
-                  const preDelta = sign * amtDiff;
-                  await sql`
-                    UPDATE wallets
-                    SET preorder = GREATEST(0, preorder + ${preDelta})
-                    WHERE (${ledWId ? sql`id = ${ledWId}` : sql`1=0`} OR LOWER(TRIM(name)) = LOWER(TRIM(${ledWName})))
-                  `;
-                }
-              }
-
-              // Nếu liên kết với Đơn mua/bán hàng (business_orders)
-              if (led.order_id) {
-                await sql`
-                  UPDATE business_orders SET
-                    statement_date = ${newStmt},
-                    date = ${newDate}
-                  WHERE id = ${led.order_id} OR id LIKE ${led.order_id + '-%'}
-                `;
-              }
-
-              // Nếu liên kết với family_transactions
-              await sql`
-                UPDATE family_transactions SET
-                  statement_date = ${newStmt},
-                  date = ${newDate},
-                  note = ${newNote},
-                  amount = CASE WHEN ${!isNaN(amount) && amount > 0} THEN ${newAmt} ELSE amount END
-                WHERE id = ${targetId} OR id = ${led.order_id || ''}
-              `;
-
-              // Nếu liên kết với debts
-              await sql`
-                UPDATE debts SET
-                  date = ${newDate}
-                WHERE id = ${targetId} OR id = ${led.order_id || ''}
-              `.catch(() => {});
-            }
-          }
-        } catch(e) {
-          console.error('Update wallet_ledger error:', e);
-        }
-
-        // 2. Kiểm tra nếu targetId là business_orders (đơn hàng)
-        try {
-          const boRows = await sql`
-            SELECT id, date, statement_date
-            FROM business_orders
-            WHERE id = ${targetId} OR id LIKE ${targetId + '-%'}
-            LIMIT 1
-          `;
-          if (boRows.length > 0) {
-            const stmtToSet = isoStatementDate !== null ? isoStatementDate : boRows[0].statement_date;
-            await sql`
-              UPDATE business_orders SET
-                date = ${date},
-                statement_date = ${stmtToSet}
-              WHERE id = ${targetId} OR id LIKE ${targetId + '-%'}
-            `;
-            await sql`
-              UPDATE wallet_ledger SET
-                transaction_date = ${date},
-                statement_date = ${stmtToSet}
-              WHERE id = ${targetId} OR order_id = ${targetId} OR order_id LIKE ${targetId + '-%'}
-            `;
-          }
-        } catch(e) {
-          console.error('Update business_orders error:', e);
-        }
-
-        // 3. Hoàn lại số dư cũ và cập nhật family_transactions (Thu Chi gia đình)
+        // 1. Kiểm tra xem targetId có phải giao dịch Thu Chi gia đình (family_transactions) không TRƯỚC
+        //    để tránh ghi đè oldRow.amount làm sai lệch bù trừ số dư ví và đảm bảo đồng bộ ĐẦY ĐỦ lên wallet_ledger (sổ cái).
         const [prevTx, huCatsEdit] = await Promise.all([
           sql`
-            SELECT id, type, hu_id, hu, content, amount, wallet_id, wallet_name, is_fixed, note, status, statement_date, payment_group_id
+            SELECT id, date, type, hu_id, hu, content, amount, wallet_id, wallet_name, is_fixed, note, status, statement_date, payment_group_id
             FROM family_transactions
             WHERE id = ${targetId}
             LIMIT 1
@@ -12043,6 +11886,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         ]);
         let resolvedEditHuId = normalizeCategoryId(formData.huId ?? formData.hu_id);
         let resolvedEditHuName = hu;
+
         if (prevTx.length > 0) {
           const oldRow = prevTx[0];
           const oldAmt = Number(oldRow.amount || 0);
@@ -12054,6 +11898,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           const targetWName = walletName || oldWName;
           const isWalletChanged = targetWId && oldWId ? (targetWId !== oldWId) : (oldWName !== targetWName);
 
+          const effectiveDate = (formData.date || formData.ngay) ? date : String(oldRow.date || date).trim();
           const effectiveType = (formData.type !== undefined || formData.loai !== undefined) ? type : String(oldRow.type || type).trim();
           const rawEffectiveHu = (formData.hu !== undefined) ? hu : String(oldRow.hu || hu).trim();
           let huCatObj = resolveHuCategory(huCatsEdit, {
@@ -12090,7 +11935,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           const stmtToSet = isoStatementDate !== null ? isoStatementDate : oldRow.statement_date;
           await sql`
             UPDATE family_transactions SET
-              date = ${date},
+              date = ${effectiveDate},
               type = ${effectiveType},
               hu_id = ${effectiveHuId},
               hu = ${effectiveHuId || effectiveHu},
@@ -12104,20 +11949,6 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               statement_date = ${stmtToSet}
             WHERE id = ${targetId}
           `;
-
-          if (isWalletChanged || (oldIsThu !== newIsThu) || effectiveContent) {
-            const targetWObjForLed = await findWalletByOrderName(sql, { walletId: targetWId, walletName: targetWName }).catch(() => null);
-            const isTargetCreditLed = targetWObjForLed ? String(targetWObjForLed.type || '').toUpperCase() === 'CREDIT' : false;
-            const newLedDir = newIsThu ? (isTargetCreditLed ? 'DECREASE' : 'IN') : (isTargetCreditLed ? 'INCREASE' : 'OUT');
-            await sql`
-              UPDATE wallet_ledger SET
-                wallet_id = ${targetWId},
-                wallet_name = ${targetWName},
-                direction = ${newLedDir},
-                note = COALESCE(NULLIF(${effectiveContent || effectiveNote}, ''), note)
-              WHERE id = ${targetId} OR order_id = ${targetId}
-            `.catch(() => {});
-          }
 
           if (Boolean(formData.mau) && effectiveContent) {
             await upsertFamilyTemplateCategory(sql, { content: effectiveContent, huId: effectiveHuId, huName: effectiveHu, walletId: targetWId, walletName: targetWName });
@@ -12135,6 +11966,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
             });
           }
 
+          // Luôn đồng bộ đầy đủ toàn bộ trường (ngày, kỳ sao kê, ví, số tiền, chiều Thu/Chi, trạng thái, ghi chú) lên wallet_ledger (sổ cái)
           const oldPgId = String(oldRow.payment_group_id || '').trim();
           if (oldPgId) {
             const groupBreakChanged = isWalletChanged || (oldIsPre !== newIsPre) || (oldIsThu !== newIsThu);
@@ -12153,7 +11985,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
                     ? `${effectiveContent}${effectiveNote && effectiveNote !== effectiveContent ? ' (' + effectiveNote + ')' : ''}`
                     : (newIsThu ? 'Thu nhập' : 'Chi tiêu');
                   await upsertWalletLedgerEntry(sql, {
-                    date,
+                    date: effectiveDate,
                     statementDate: stmtToSet || '',
                     walletId: nwObj ? String(nwObj.id) : targetWId,
                     walletName: nwObj ? String(nwObj.name) : targetWName,
@@ -12176,18 +12008,18 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
                   walletId: nwObj ? String(nwObj.id) : targetWId,
                   walletName: nwObj ? String(nwObj.name) : targetWName,
                   isCredit: isCreditEdit,
-                  date,
+                  date: effectiveDate,
                   statementDate: stmtToSet || '',
                   isPreOrder: newIsPre
                 });
               }
             } else {
               await syncPaymentGroupLedger(sql, oldPgId, {
-                date,
+                date: effectiveDate,
                 statementDate: stmtToSet || ''
               });
             }
-          } else if ((!ledgerUpdated || needsBalanceRecompute) && (targetWId || targetWName) && finalAmt > 0) {
+          } else if ((targetWId || targetWName) && finalAmt > 0) {
             const nwObj = appliedRes?.wallet || await findWalletByOrderName(sql, { walletId: targetWId, walletName: targetWName });
             const isCreditEdit = appliedRes ? appliedRes.isCredit : (nwObj ? String(nwObj.type).toUpperCase() === 'CREDIT' : false);
             const balAfterEdit = appliedRes ? appliedRes.balanceAfter : (nwObj ? Number(nwObj.current_balance || 0) : 0);
@@ -12195,7 +12027,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               ? `${effectiveContent}${effectiveNote && effectiveNote !== effectiveContent ? ' (' + effectiveNote + ')' : ''}`
               : (newIsThu ? 'Thu nhập' : 'Chi tiêu');
             await upsertWalletLedgerEntry(sql, {
-              date,
+              date: effectiveDate,
               statementDate: stmtToSet || '',
               walletId: nwObj ? String(nwObj.id) : targetWId,
               walletName: nwObj ? String(nwObj.name) : targetWName,
@@ -12209,6 +12041,185 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               direction: newIsThu ? (isCreditEdit ? 'DECREASE' : 'IN') : (isCreditEdit ? 'INCREASE' : 'OUT'),
               sourceModule: 'Family'
             });
+          } else if (oldWId || oldWName) {
+            await sql`UPDATE wallet_ledger SET status = 'DELETED', amount = 0 WHERE id = ${targetId} OR order_id = ${targetId}`.catch(() => {});
+          }
+        } else {
+          // 2. Chỉnh sửa trực tiếp dòng Sổ cái (wallet_ledger: LED-..., CARD_SETTLE, TRANSFER) hoặc Đơn hàng (business_orders)
+          try {
+            const ledRows = await sql`
+              SELECT id, order_id, wallet_id, wallet_name, transaction_date, amount, note, statement_date, source_module, effect_type, event_type, direction, payment_group_id
+              FROM wallet_ledger
+              WHERE id = ${targetId} OR order_id = ${targetId}
+              LIMIT 1
+            `;
+            if (ledRows.length > 0) {
+              const led = ledRows[0];
+              const ledPgId = String(led.payment_group_id || '').trim();
+              const newStmt = isoStatementDate !== null ? isoStatementDate : (led.statement_date || '');
+              const newDate = (formData.date || formData.ngay) ? date : led.transaction_date;
+              const newNote = (formData.note !== undefined || formData.ghichu !== undefined) ? note : led.note;
+              const newAmt = ledPgId
+                ? Number(led.amount || 0)
+                : ((!isNaN(amount) && amount > 0) ? amount : Number(led.amount || 0));
+
+              const oldLedAmt = Number(led.amount || 0);
+              const amtDiff = ledPgId ? 0 : (newAmt - oldLedAmt);
+
+              if (ledPgId) {
+                await Promise.all([
+                  sql`
+                    UPDATE business_orders SET
+                      statement_date = ${newStmt},
+                      date = ${newDate}
+                    WHERE payment_group_id = ${ledPgId} AND is_deleted = false
+                  `.catch(() => {}),
+                  sql`
+                    UPDATE family_transactions SET
+                      statement_date = ${newStmt},
+                      date = ${newDate}
+                    WHERE payment_group_id = ${ledPgId}
+                  `.catch(() => {})
+                ]);
+                await syncPaymentGroupLedger(sql, ledPgId, {
+                  date: newDate,
+                  statementDate: newStmt,
+                  commonNote: (formData.note !== undefined || formData.ghichu !== undefined) ? note : undefined
+                });
+              } else {
+                const nextLedWId = walletId || led.wallet_id;
+                const nextLedWName = walletName || led.wallet_name;
+                await sql`
+                  UPDATE wallet_ledger SET
+                    transaction_date = ${newDate},
+                    amount = ${newAmt},
+                    note = ${newNote},
+                    statement_date = ${newStmt},
+                    wallet_id = ${nextLedWId},
+                    wallet_name = ${nextLedWName}
+                  WHERE id = ${led.id}
+                `;
+
+                // Đồng bộ biến động số dư / nợ ví khi chỉnh sửa số tiền trên Sổ cái:
+                if (amtDiff !== 0) {
+                  const evType = String(led.event_type || '').toUpperCase();
+                  const effType = String(led.effect_type || '').toUpperCase();
+                  const ledWId = String(nextLedWId || '').trim();
+                  const ledWName = String(nextLedWName || '').trim();
+
+                  if (evType === 'CARD_SETTLE') {
+                    await sql`
+                      UPDATE wallets
+                      SET debt = GREATEST(0, debt - ${amtDiff})
+                      WHERE (${ledWId ? sql`id = ${ledWId}` : sql`1=0`} OR LOWER(TRIM(name)) = LOWER(TRIM(${ledWName})))
+                    `;
+                    if (led.order_id) {
+                      const pairedRows = await sql`
+                        SELECT id, wallet_id, wallet_name, amount
+                        FROM wallet_ledger
+                        WHERE order_id = ${led.order_id} AND id != ${led.id}
+                        LIMIT 1
+                      `.catch(() => []);
+                      if (pairedRows.length > 0) {
+                        const p = pairedRows[0];
+                        await sql`UPDATE wallet_ledger SET amount = ${newAmt}, transaction_date = ${newDate} WHERE id = ${p.id}`;
+                        await sql`
+                          UPDATE wallets
+                          SET current_balance = current_balance - ${amtDiff}
+                          WHERE (${p.wallet_id ? sql`id = ${p.wallet_id}` : sql`1=0`} OR LOWER(TRIM(name)) = LOWER(TRIM(${p.wallet_name})))
+                        `;
+                      }
+                      await sql`UPDATE family_transactions SET amount = ${newAmt}, date = ${newDate} WHERE id = ${led.order_id}`.catch(() => {});
+                    }
+                  } else if (effType === 'CARD_DEBT') {
+                    const dir = String(led.direction || '').toUpperCase();
+                    const sign = (dir === 'DECREASE' || dir === 'OUT' || dir === '+') ? -1 : 1;
+                    const debtDelta = sign * amtDiff;
+                    await sql`
+                      UPDATE wallets
+                      SET debt = GREATEST(0, debt + ${debtDelta})
+                      WHERE (${ledWId ? sql`id = ${ledWId}` : sql`1=0`} OR LOWER(TRIM(name)) = LOWER(TRIM(${ledWName})))
+                    `;
+                  } else if (effType === 'PREORDER_HOLD') {
+                    const dir = String(led.direction || '').toUpperCase();
+                    const sign = (dir === 'DECREASE' || dir === 'OUT' || dir === '+') ? -1 : 1;
+                    const preDelta = sign * amtDiff;
+                    await sql`
+                      UPDATE wallets
+                      SET preorder = GREATEST(0, preorder + ${preDelta})
+                      WHERE (${ledWId ? sql`id = ${ledWId}` : sql`1=0`} OR LOWER(TRIM(name)) = LOWER(TRIM(${ledWName})))
+                    `;
+                  } else if (effType === 'CASH') {
+                    const dir = String(led.direction || '').toUpperCase();
+                    const cashSign = (dir === 'IN' || dir === '+') ? 1 : -1;
+                    const balDelta = cashSign * amtDiff;
+                    await sql`
+                      UPDATE wallets
+                      SET current_balance = COALESCE(current_balance, 0) + ${balDelta}
+                      WHERE (${ledWId ? sql`id = ${ledWId}` : sql`1=0`} OR LOWER(TRIM(name)) = LOWER(TRIM(${ledWName})))
+                    `;
+                  }
+                }
+
+                // Nếu liên kết với Đơn mua/bán hàng (business_orders)
+                if (led.order_id) {
+                  await sql`
+                    UPDATE business_orders SET
+                      statement_date = ${newStmt},
+                      date = ${newDate}
+                    WHERE id = ${led.order_id} OR id LIKE ${led.order_id + '-%'}
+                  `;
+                }
+
+                // Nếu liên kết với family_transactions (trường hợp targetId là LED-... có order_id = FAM_...)
+                if (led.order_id) {
+                  await sql`
+                    UPDATE family_transactions SET
+                      statement_date = ${newStmt},
+                      date = ${newDate},
+                      note = ${newNote},
+                      amount = CASE WHEN ${!isNaN(amount) && amount > 0} THEN ${newAmt} ELSE amount END
+                    WHERE id = ${led.order_id}
+                  `;
+                }
+
+                // Nếu liên kết với debts
+                await sql`
+                  UPDATE debts SET
+                    date = ${newDate}
+                  WHERE id = ${targetId} OR id = ${led.order_id || ''}
+                `.catch(() => {});
+              }
+            }
+          } catch(e) {
+            console.error('Update wallet_ledger error:', e);
+          }
+
+          // 3. Kiểm tra nếu targetId là business_orders (đơn hàng)
+          try {
+            const boRows = await sql`
+              SELECT id, date, statement_date
+              FROM business_orders
+              WHERE id = ${targetId} OR id LIKE ${targetId + '-%'}
+              LIMIT 1
+            `;
+            if (boRows.length > 0) {
+              const stmtToSet = isoStatementDate !== null ? isoStatementDate : boRows[0].statement_date;
+              await sql`
+                UPDATE business_orders SET
+                  date = ${date},
+                  statement_date = ${stmtToSet}
+                WHERE id = ${targetId} OR id LIKE ${targetId + '-%'}
+              `;
+              await sql`
+                UPDATE wallet_ledger SET
+                  transaction_date = ${date},
+                  statement_date = ${stmtToSet}
+                WHERE id = ${targetId} OR order_id = ${targetId} OR order_id LIKE ${targetId + '-%'}
+              `;
+            }
+          } catch(e) {
+            console.error('Update business_orders error:', e);
           }
         }
 
@@ -15216,6 +15227,17 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
 
           if (!item.noiDung && !item.noidung && item.id) {
             const existingFixId = String(item.id).trim();
+            const oldFixRows = await sql`SELECT amount, type, wallet_id, wallet_name, status FROM family_transactions WHERE id = ${existingFixId} LIMIT 1`.catch(() => []);
+            const oldFix = oldFixRows[0] || null;
+            const oldFixAmt = oldFix ? Number(oldFix.amount || 0) : 0;
+            if (oldFix && oldFixAmt !== amt && (oldFix.wallet_id || oldFix.wallet_name)) {
+              const oldFixIsThu = String(oldFix.type || '').toLowerCase() === 'thu';
+              const oldFixIsPre = String(oldFix.status || '').toUpperCase().includes('PRE');
+              if (oldFixAmt > 0) {
+                await applyFamilyWalletDelta(sql, { walletId: oldFix.wallet_id, walletName: oldFix.wallet_name, amount: oldFixAmt, isThu: oldFixIsThu, isPre: oldFixIsPre, sign: -1 }).catch(() => {});
+              }
+              await applyFamilyWalletDelta(sql, { walletId: oldFix.wallet_id, walletName: oldFix.wallet_name, amount: amt, isThu: oldFixIsThu, isPre: oldFixIsPre, sign: 1 }).catch(() => {});
+            }
             await sql`UPDATE family_transactions SET amount = ${amt} WHERE id = ${existingFixId}`;
             await sql`UPDATE wallet_ledger SET amount = ${amt} WHERE order_id = ${existingFixId} OR id = ${existingFixId}`.catch(() => {});
             savedCount++;
