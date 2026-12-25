@@ -3521,29 +3521,29 @@ Ví dụ:
         <button type="button" onclick="closeModal('modal-manual-combine')" class="text-slate-400 font-bold text-base cursor-pointer hover:text-slate-600">&times;</button>
       </div>
       
-      <div class="flex-1 overflow-y-auto space-y-2.5 pr-0.5 text-xs">
+      <div class="flex-1 overflow-y-auto space-y-2 pr-0.5 text-xs">
         <!-- 1. CÁC KHOẢN ĐÃ CHỌN TRÊN APP -->
-        <div class="bg-blue-50/70 border border-blue-200 rounded-xl p-2.5">
-          <div class="flex justify-between items-center mb-1.5">
+        <div class="bg-blue-50/70 border border-blue-200 rounded-xl p-2">
+          <div class="flex justify-between items-center mb-1">
             <span class="font-bold text-blue-900 text-[11px] flex items-center gap-1">
               <span>📱</span><span>Khoản đã chọn trên App:</span>
             </span>
             <span id="mc-app-total" class="font-mono font-black text-blue-700 text-xs">0 ¥</span>
           </div>
-          <input type="text" id="mc-app-search" oninput="renderCombineAppList()" placeholder="🔍 Tìm khoản App (tên, ngày, số tiền)..." class="w-full mb-1.5 bg-white border border-blue-200 rounded-lg px-2.5 py-1 text-[11px] font-medium text-slate-700 outline-none focus:border-blue-400 transition" />
-          <div id="mc-app-list" class="space-y-1 max-h-28 overflow-y-auto pr-1"></div>
+          <input type="text" id="mc-app-search" oninput="renderCombineAppList()" placeholder="🔍 Tìm khoản App (tên, ngày, số tiền)..." class="w-full mb-1 bg-white border border-blue-200 rounded-lg px-2.5 py-1 text-[11px] font-medium text-slate-700 outline-none focus:border-blue-400 transition" />
+          <div id="mc-app-list" class="space-y-1 max-h-48 overflow-y-auto pr-1"></div>
         </div>
 
         <!-- 2. DANH SÁCH DÒNG SAO KÊ CHƯA KHỚP ĐỂ CHỌN -->
-        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
-          <div class="flex justify-between items-center mb-1.5">
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2">
+          <div class="flex justify-between items-center mb-1">
             <span class="font-bold text-slate-800 text-[11px] flex items-center gap-1">
               <span>🏦</span><span>Chọn dòng Sao Kê cần ghép:</span>
             </span>
             <span class="text-[10px] text-slate-500 font-semibold">(Có thể tick 1 hoặc nhiều dòng)</span>
           </div>
-          <input type="text" id="mc-bank-search" oninput="renderCombineBankList()" placeholder="🔍 Tìm dòng sao kê (nội dung, ngày, số tiền)..." class="w-full mb-1.5 bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-[11px] font-medium text-slate-700 outline-none focus:border-amber-400 transition" />
-          <div id="mc-bank-list" class="space-y-1.5 max-h-48 overflow-y-auto pr-1"></div>
+          <input type="text" id="mc-bank-search" oninput="renderCombineBankList()" placeholder="🔍 Tìm dòng sao kê (nội dung, ngày, số tiền)..." class="w-full mb-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-[11px] font-medium text-slate-700 outline-none focus:border-amber-400 transition" />
+          <div id="mc-bank-list" class="space-y-1 max-h-56 overflow-y-auto pr-1"></div>
         </div>
 
         <!-- 3. BẢNG TỔNG HỢP & ĐỐI SOÁT CHÊNH LỆCH -->
