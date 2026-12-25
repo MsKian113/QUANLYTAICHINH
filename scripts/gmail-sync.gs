@@ -591,7 +591,8 @@ function updateProcessedEmailLabelsInGmail() {
     }
 
     var targetFolder = it.folder || (it.email_type === 'ORDER' ? GMAIL_ORDER_FOLDER : GMAIL_BANK_FOLDER);
-    var targetLabelName = targetFolder + "/Đã lên đơn";
+    var isDismissed = String(it.status || '').toUpperCase() === 'DISMISSED';
+    var targetLabelName = targetFolder + (isDismissed ? "/Đã bỏ qua" : "/Đã lên đơn");
     var processedLabel = getOrCreateLabel(targetLabelName);
 
     try {
@@ -613,7 +614,12 @@ function updateProcessedEmailLabelsInGmail() {
           }
         }
 
-        msg.star();
+        if (!isDismissed) {
+          msg.star();
+        }
+        // Đánh dấu đã đọc & lưu trữ khỏi Hộp thư đến (Inbox) để Gmail gốc luôn sạch
+        try { thread.markRead(); } catch(mrErr) {}
+        try { thread.moveToArchive(); } catch(arErr) {}
       }
       successIds.push(it.id);
     } catch (err) {

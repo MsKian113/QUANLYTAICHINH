@@ -8886,12 +8886,106 @@ export default async function handler(req, res) {
           return Object.assign({}, r, { tx_date: safeDate, order_details: od });
         });
 
+        const cutoffDupIso = new Date(Date.now() + 9 * 3600000 - 45 * 86400000).toISOString().slice(0, 10);
+        const [dupBizRows, dupFamRows, dupDebtRows, dupWalRows] = await Promise.all([
+          sql`
+            SELECT id, TO_CHAR(date, 'YYYY-MM-DD') as date, shop, product_name, total_amount, wallet_id, wallet_name, payment_group_id
+            FROM business_orders
+            WHERE is_deleted = false
+              AND UPPER(COALESCE(order_status, '')) NOT IN ('DA_HUY', 'DA_HOAN_TIEN')
+              AND CAST(date AS TEXT) >= ${cutoffDupIso}
+            ORDER BY date DESC, id DESC
+            LIMIT 150
+          `.catch(() => []),
+          sql`
+            SELECT id, CAST(date AS TEXT) as date, type, content, amount, wallet_id, wallet_name, payment_group_id
+            FROM family_transactions
+            WHERE COALESCE(UPPER(status), '') NOT IN ('CANCELLED', 'VOID', 'REVERSED', 'DELETED', 'DA_HUY')
+              AND CAST(date AS TEXT) >= ${cutoffDupIso}
+            ORDER BY date DESC, id DESC
+            LIMIT 150
+          `.catch(() => []),
+          sql`
+            SELECT id, CAST(date AS TEXT) as date, name, content, amount, wallet_id, wallet_name
+            FROM debts
+            WHERE CAST(date AS TEXT) >= ${cutoffDupIso}
+            ORDER BY date DESC, id DESC
+            LIMIT 80
+          `.catch(() => []),
+          sql`SELECT id, name FROM wallets WHERE is_deleted = false`.catch(() => [])
+        ]);
+
+        const dupWalMap = buildWalletByIdMap(dupWalRows || []);
+        const resolveDupWalName = (wId, wName) => {
+          const w = (wId && dupWalMap.get(String(wId).trim())) || (wName && dupWalMap.get(String(wName).trim())) || null;
+          return w ? String(w.name) : String(wName || '').trim();
+        };
+        const isUnknownOrPendingWallet = (wId, wName) => {
+          const s = `${wId || ''} ${wName || ''}`.toLowerCase();
+          return !s.trim() || s.includes('cho_mail') || s.includes('chờ mail') || s.includes('chưa rõ') || s.includes('chua ro') || s.includes('tạm') || s.includes('tam');
+        };
+
+        const recentAppTxForDupCheck = [];
+        // Gom các item cùng đơn gốc PO-xxx lại để so khớp đúng tổng tiền đơn
+        const bizDupMap = new Map();
+        (dupBizRows || []).forEach(b => {
+          const baseId = extractBaseOrderId(b.id) || String(b.id);
+          const wName = resolveDupWalName(b.wallet_id, b.wallet_name);
+          const key = `${baseId}||${String(b.wallet_id || wName || '').toLowerCase()}`;
+          if (!bizDupMap.has(key)) {
+            bizDupMap.set(key, {
+              id: baseId,
+              rawId: String(b.id),
+              module: 'Purchase',
+              date: String(b.date || '').slice(0, 10),
+              amount: 0,
+              wallet_id: String(b.wallet_id || ''),
+              wallet_name: wName,
+              label: [b.shop, b.product_name].filter(Boolean).join(' · ') || 'Đơn mua hàng',
+              isPendingCard: isUnknownOrPendingWallet(b.wallet_id, wName)
+            });
+          }
+          bizDupMap.get(key).amount += Math.round(Number(b.total_amount || 0));
+        });
+        bizDupMap.forEach(v => { if (v.amount > 0) recentAppTxForDupCheck.push(v); });
+        (dupFamRows || []).forEach(f => {
+          const amt = Math.round(Math.abs(Number(f.amount || 0)));
+          if (amt <= 0) return;
+          const wName = resolveDupWalName(f.wallet_id, f.wallet_name);
+          recentAppTxForDupCheck.push({
+            id: String(f.id),
+            module: 'Family',
+            date: String(f.date || '').slice(0, 10),
+            amount: amt,
+            wallet_id: String(f.wallet_id || ''),
+            wallet_name: wName,
+            label: String(f.content || (String(f.type || '').toUpperCase() === 'THU' ? 'Thu nhập' : 'Chi tiêu')),
+            isPendingCard: isUnknownOrPendingWallet(f.wallet_id, wName)
+          });
+        });
+        (dupDebtRows || []).forEach(d => {
+          const amt = Math.round(Math.abs(Number(d.amount || 0)));
+          if (amt <= 0) return;
+          const wName = resolveDupWalName(d.wallet_id, d.wallet_name);
+          recentAppTxForDupCheck.push({
+            id: String(d.id),
+            module: 'Debt',
+            date: String(d.date || '').slice(0, 10),
+            amount: amt,
+            wallet_id: String(d.wallet_id || ''),
+            wallet_name: wName,
+            label: [d.name, d.content].filter(Boolean).join(' · ') || 'Công nợ',
+            isPendingCard: isUnknownOrPendingWallet(d.wallet_id, wName)
+          });
+        });
+
         return res.status(200).json({
           success: true,
           items: sanitizedRows,
           pendingOrders: pendingOrders,
           pendingSupplies: pendingSupplies || [],
-          suppliesCatalog: suppliesCatalog || []
+          suppliesCatalog: suppliesCatalog || [],
+          recentAppTxForDupCheck
         });
       }
 
@@ -9080,19 +9174,23 @@ export default async function handler(req, res) {
         });
       }
 
-      // 1B-3. CẬP NHẬT TRẠNG THÁI GIAO DỊCH EMAIL (PROCESSED / DISMISSED)
+      // 1B-3. CẬP NHẬT TRẠNG THÁI GIAO DỊCH EMAIL (PROCESSED / DISMISSED - HỖ TRỢ ĐÁNH DẤU CẢ CẶP EMAIL)
       case 'updateKianEmailLogStatus': {
         const isKian = String(session?.username || '').toLowerCase() === 'kian';
         if (!isKian) {
           return res.status(403).json({ success: false, message: 'Tính năng chỉ dành riêng cho tài khoản kian!' });
         }
         const payload = args[0] || {};
-        const logId = parseInt(payload.id || payload.logId, 10);
+        const rawIdList = Array.isArray(payload.ids) ? payload.ids : (Array.isArray(payload.pairedIds) ? payload.pairedIds : []);
+        const singleId = parseInt(payload.id || payload.logId, 10);
+        const targetIds = Array.from(new Set(
+          [...rawIdList, singleId].map(v => parseInt(v, 10)).filter(v => !isNaN(v) && v > 0)
+        ));
         const newStatus = String(payload.status || 'PROCESSED').toUpperCase();
         const linkedTxId = String(payload.linkedTxId || payload.txId || '').trim();
         const linkedType = String(payload.linkedType || payload.type || '').trim();
 
-        if (!logId) {
+        if (targetIds.length === 0) {
           return res.status(200).json({ success: false, message: 'Thiếu ID bản ghi email!' });
         }
 
@@ -9102,30 +9200,35 @@ export default async function handler(req, res) {
               linked_tx_id = ${linkedTxId || null},
               linked_type = ${linkedType || null},
               raw_body = REGEXP_REPLACE(COALESCE(raw_body, ''), '\\[RECEIPT_IMG\\][\\s\\S]*?\\[/RECEIPT_IMG\\]', '[Ảnh hóa đơn đã tự xóa sau khi duyệt]', 'g')
-          WHERE id = ${logId}
+          WHERE id = ANY(${targetIds})
         `.catch(() => {});
 
-        if (newStatus === 'PROCESSED') {
-          // Kích hoạt Google Apps Script gán nhãn "Đã lên đơn" và sao vàng trong Gmail ngay lập tức
+        if (newStatus === 'PROCESSED' || newStatus === 'DISMISSED') {
+          // Kích hoạt Google Apps Script gán nhãn đã xử lý & dọn hộp thư đến trong Gmail gốc
           const gasUrl = "https://script.google.com/macros/s/AKfycby3kAPsm66nQgirOQc-tyxCo3OyJ5L1DAjls_qJ70qrRb6v4YpLlJ6ydTh-P2HjjQqzyw/exec?action=updateProcessedLabels&key=KIAN_FIN_2026";
           fetch(gasUrl, { redirect: 'follow' }).catch(e => console.error("Trigger GAS updateProcessedLabels error:", e));
         }
 
         return res.status(200).json({
           success: true,
+          updatedCount: targetIds.length,
           message: 'Đã cập nhật trạng thái email thành công!'
         });
       }
 
-      // 1B-4. BỎ QUA EMAIL GIAO DỊCH (DISMISS)
+      // 1B-4. BỎ QUA EMAIL GIAO DỊCH (DISMISS - HỖ TRỢ BỎ QUA CẢ CẶP EMAIL)
       case 'dismissKianEmailLog': {
         const isKian = String(session?.username || '').toLowerCase() === 'kian';
         if (!isKian) {
           return res.status(403).json({ success: false, message: 'Tính năng chỉ dành riêng cho tài khoản kian!' });
         }
-        const payload = args[0] || {};
-        const logId = parseInt(payload.id || payload.logId || args[0], 10);
-        if (!logId) {
+        const payload = (typeof args[0] === 'object' && args[0] !== null) ? args[0] : { id: args[0] };
+        const rawIdList = Array.isArray(payload.ids) ? payload.ids : [];
+        const singleId = parseInt(payload.id || payload.logId, 10);
+        const targetIds = Array.from(new Set(
+          [...rawIdList, singleId].map(v => parseInt(v, 10)).filter(v => !isNaN(v) && v > 0)
+        ));
+        if (targetIds.length === 0) {
           return res.status(200).json({ success: false, message: 'Thiếu ID bản ghi email!' });
         }
 
@@ -9133,11 +9236,15 @@ export default async function handler(req, res) {
           UPDATE kian_email_sync_logs
           SET status = 'DISMISSED',
               raw_body = REGEXP_REPLACE(COALESCE(raw_body, ''), '\\[RECEIPT_IMG\\][\\s\\S]*?\\[/RECEIPT_IMG\\]', '[Ảnh hóa đơn đã tự xóa]', 'g')
-          WHERE id = ${logId}
+          WHERE id = ANY(${targetIds})
         `.catch(() => {});
+
+        const gasUrl = "https://script.google.com/macros/s/AKfycby3kAPsm66nQgirOQc-tyxCo3OyJ5L1DAjls_qJ70qrRb6v4YpLlJ6ydTh-P2HjjQqzyw/exec?action=updateProcessedLabels&key=KIAN_FIN_2026";
+        fetch(gasUrl, { redirect: 'follow' }).catch(e => console.error("Trigger GAS updateProcessedLabels error:", e));
 
         return res.status(200).json({
           success: true,
+          dismissedCount: targetIds.length,
           message: 'Đã bỏ qua email thành công!'
         });
       }
@@ -9472,9 +9579,9 @@ export default async function handler(req, res) {
           return res.status(200).json({ success: false, message: 'API Key không hợp lệ!' });
         }
         const rows = await sql`
-          SELECT id, message_id, COALESCE(email_type, 'BANK') as email_type, COALESCE(folder, 'NGANHANG') as folder
+          SELECT id, message_id, status, COALESCE(email_type, 'BANK') as email_type, COALESCE(folder, 'NGANHANG') as folder
           FROM kian_email_sync_logs
-          WHERE status = 'PROCESSED'
+          WHERE status IN ('PROCESSED', 'DISMISSED')
             AND message_id IS NOT NULL
             AND message_id != ''
             AND COALESCE(gmail_labeled, false) = false

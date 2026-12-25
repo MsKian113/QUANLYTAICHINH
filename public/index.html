@@ -5283,6 +5283,7 @@ Ví dụ:
                 window.t1_pendingEmailTransactions = res.items;
                 window.t1_pendingOrdersForLinking = res.pendingOrders || [];
                 window.t1_pendingSupplyItems = Array.isArray(res.pendingSupplies) ? res.pendingSupplies : [];
+                window.t1_recentAppTxForDupCheck = Array.isArray(res.recentAppTxForDupCheck) ? res.recentAppTxForDupCheck : [];
                 if (Array.isArray(res.suppliesCatalog)) window.t1_suppliesCatalog = res.suppliesCatalog;
                 const container = document.getElementById('t1-email-review-wrapper');
                 if (container) {
@@ -5515,6 +5516,181 @@ Ví dụ:
         } catch (e) {}
     };
 
+    window.t1_unpairedEmailPairKeys = window.t1_unpairedEmailPairKeys || new Set();
+    window.t1_emailPairedLogIdsMap = window.t1_emailPairedLogIdsMap || {};
+
+    function t1_emailDateDiffDays(d1, d2) {
+        const s1 = String(d1 || '').slice(0, 10);
+        const s2 = String(d2 || '').slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(s1) || !/^\d{4}-\d{2}-\d{2}$/.test(s2)) return 0;
+        const t1 = new Date(s1 + 'T00:00:00Z').getTime();
+        const t2 = new Date(s2 + 'T00:00:00Z').getTime();
+        return Math.round(Math.abs(t1 - t2) / 86400000);
+    }
+
+    function t1_buildEmailPairs(orderItems, bankItems) {
+        const unpairedSet = window.t1_unpairedEmailPairKeys || new Set();
+        const kwList = ['amazon', 'rakuten', 'edion', 'pokemon', 'mercari', 'yahoo', 'yodobashi', 'bic', 'apple', 'uniqlo', 'costco', 'nitori', 'surugaya', 'joshin', 'nojima', 'yamada', 'lawson', 'seven', 'familymart', 'aeon', 'donki', 'daiso', 'muji', 'ikea', 'apple'];
+        const getOrderInfo = (it) => {
+            let det = it.order_details;
+            if (typeof det === 'string') { try { det = JSON.parse(det || '{}'); } catch (_) { det = {}; } }
+            det = det || {};
+            const amt = Math.round(Number(det.total_amount || it.amount || 0));
+            const date = String(det.order_date || it.tx_date || '').slice(0, 10);
+            const text = `${det.shop || ''} ${it.shop || ''} ${it.merchant || ''} ${it.subject || ''}`.toLowerCase();
+            return { amt, date, text, det };
+        };
+        const getBankInfo = (it) => {
+            const amt = Math.round(Number(it.amount || 0));
+            const date = String(it.tx_date || '').slice(0, 10);
+            const dir = String(it.direction || 'CHI').toUpperCase();
+            const text = `${it.merchant || ''} ${it.subject || ''} ${it.wallet_name || ''}`.toLowerCase();
+            return { amt, date, dir, text };
+        };
+
+        const candidates = [];
+        orderItems.forEach((o, oi) => {
+            const oInfo = getOrderInfo(o);
+            if (oInfo.amt <= 0) return;
+            bankItems.forEach((b, bi) => {
+                const bInfo = getBankInfo(b);
+                if (bInfo.amt <= 0 || bInfo.dir === 'THU' || bInfo.dir === 'IN') return;
+                if (oInfo.amt !== bInfo.amt) return;
+                if (unpairedSet.has(`${o.id}|${b.id}`)) return;
+                const diff = t1_emailDateDiffDays(oInfo.date, bInfo.date);
+                if (diff > 7) return;
+                let score = 50 - diff * 5;
+                for (const kw of kwList) {
+                    if (oInfo.text.includes(kw) && bInfo.text.includes(kw)) {
+                        score += 100;
+                        break;
+                    }
+                }
+                candidates.push({ oi, bi, o, b, amt: oInfo.amt, diff, score });
+            });
+        });
+
+        candidates.sort((a, b) => b.score - a.score || a.diff - b.diff);
+        const usedO = new Set();
+        const usedB = new Set();
+        const pairs = [];
+        candidates.forEach(c => {
+            if (usedO.has(c.oi) || usedB.has(c.bi)) return;
+            usedO.add(c.oi);
+            usedB.add(c.bi);
+            pairs.push({ order: c.o, bank: c.b, amt: c.amt, dateDiff: c.diff });
+        });
+
+        const unpairedOrders = orderItems.filter((_, idx) => !usedO.has(idx));
+        const unpairedBanks = bankItems.filter((_, idx) => !usedB.has(idx));
+        return { pairs, unpairedOrders, unpairedBanks };
+    }
+
+    function t1_findExistingAppDuplicate(item, isOrder) {
+        const recent = Array.isArray(window.t1_recentAppTxForDupCheck) ? window.t1_recentAppTxForDupCheck : [];
+        if (recent.length === 0) return null;
+        let det = item.order_details;
+        if (typeof det === 'string') { try { det = JSON.parse(det || '{}'); } catch (_) { det = {}; } }
+        det = det || {};
+        const amt = Math.round(Number((isOrder ? (det.total_amount || item.amount) : item.amount) || 0));
+        if (amt <= 0) return null;
+        const dt = String((isOrder ? (det.order_date || item.tx_date) : item.tx_date) || '').slice(0, 10);
+        const wNameLow = String(item.wallet_name || '').trim().toLowerCase();
+
+        const hits = recent.filter(r => {
+            if (Math.round(Number(r.amount || 0)) !== amt) return false;
+            return t1_emailDateDiffDays(dt, r.date) <= 7;
+        });
+        if (hits.length === 0) return null;
+        hits.sort((a, b) => {
+            // Với mail Trừ tiền: ưu tiên đơn đang Chờ thẻ / Chờ mail để gợi ý 1 bấm Gắn thẻ
+            if (!isOrder && Boolean(a.isPendingCard) !== Boolean(b.isPendingCard)) {
+                return a.isPendingCard ? -1 : 1;
+            }
+            const aSameW = wNameLow && String(a.wallet_name || '').trim().toLowerCase() === wNameLow ? 1 : 0;
+            const bSameW = wNameLow && String(b.wallet_name || '').trim().toLowerCase() === wNameLow ? 1 : 0;
+            if (aSameW !== bSameW) return bSameW - aSameW;
+            return t1_emailDateDiffDays(dt, a.date) - t1_emailDateDiffDays(dt, b.date);
+        });
+        return hits[0];
+    }
+
+    window.t1_unpairEmailPair = function(orderId, bankId) {
+        window.t1_unpairedEmailPairKeys = window.t1_unpairedEmailPairKeys || new Set();
+        window.t1_unpairedEmailPairKeys.add(`${orderId}|${bankId}`);
+        const wrapper = document.getElementById('t1-email-review-wrapper');
+        if (wrapper) wrapper.innerHTML = t1_renderEmailReviewInboxHtml(window.t1_pendingEmailTransactions || []);
+        showToast('✂️ Đã tách cặp 2 email về tab riêng.');
+    };
+
+    window.t1_dismissEmailPair = function(orderId, bankId) {
+        if (typeof window.t1_dismissEmailLog === 'function') {
+            window.t1_dismissEmailLog([orderId, bankId]);
+        }
+    };
+
+    window.t1_openPairedTxFromEmail = function(actionType, orderId, bankId) {
+        const list = window.t1_pendingEmailTransactions || [];
+        const oItem = list.find(x => x.id === orderId);
+        const bItem = list.find(x => x.id === bankId);
+        if (!oItem || !bItem) {
+            showToast('⚠️ Không tìm thấy cặp email này!', true);
+            return;
+        }
+        const merged = Object.assign({}, oItem, {
+            wallet_id: bItem.wallet_id || oItem.wallet_id || '',
+            wallet_name: bItem.wallet_name || oItem.wallet_name || '',
+            statement_month: bItem.statement_month || oItem.statement_month || '',
+            tx_date: bItem.tx_date || oItem.tx_date || '',
+            direction: bItem.direction || 'CHI',
+            _pairedLogIds: [oItem.id, bItem.id]
+        });
+        window.t1_emailPairedLogIdsMap = window.t1_emailPairedLogIdsMap || {};
+        window.t1_emailPairedLogIdsMap[oItem.id] = [oItem.id, bItem.id];
+        window.t1_emailPairedLogIdsMap[bItem.id] = [oItem.id, bItem.id];
+        if (typeof window.t1_openTxFromEmail === 'function') {
+            window.t1_openTxFromEmail(actionType, oItem.id, merged);
+        }
+    };
+
+    window.t1_quickLinkBankToDupOrder = async function(bankLogId, orderId) {
+        const list = window.t1_pendingEmailTransactions || [];
+        const bItem = list.find(x => x.id === bankLogId);
+        if (!bItem || !orderId) return;
+        showToast('⏳ Đang gắn thẻ vào đơn chờ trên App...');
+        try {
+            const payload = {
+                logId: bankLogId,
+                orderId: String(orderId),
+                walletId: bItem.wallet_id || '',
+                walletName: bItem.wallet_name || '',
+                statementMonth: bItem.statement_month || ''
+            };
+            let res;
+            if (typeof callServerMasterRouter === 'function') {
+                res = await callServerMasterRouter({ action: 'linkBankEmailToPendingOrder', args: [payload] });
+            } else {
+                const resp = await fetch('/api/gas', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': t1_getApiAuthHeader() },
+                    body: JSON.stringify({ action: 'linkBankEmailToPendingOrder', args: [payload] })
+                });
+                res = await resp.json();
+            }
+            if (res && res.success) {
+                showToast(res.message || '✅ Đã gắn thẻ vào đơn có sẵn (không tạo trùng)!');
+                window.t1_pendingEmailTransactions = list.filter(x => x.id !== bankLogId);
+                if (typeof window.appInvalidateAllCachesAfterEdit === 'function') window.appInvalidateAllCachesAfterEdit();
+                if (typeof reloadTab1Data === 'function') reloadTab1Data();
+                if (typeof fetchKianPendingEmailTransactions === 'function') fetchKianPendingEmailTransactions(true);
+            } else {
+                showToast('⚠️ ' + ((res && res.message) || 'Không thể gắn thẻ tự động, hãy bấm nút Đơn để chọn thủ công.'), true);
+            }
+        } catch (e) {
+            showToast('⚠️ Lỗi kết nối khi gắn thẻ!', true);
+        }
+    };
+
     function t1_renderEmailReviewInboxHtml(items) {
         if (!t1_isUserKian()) return '';
         const rawItems = Array.isArray(items) ? items : [];
@@ -5525,19 +5701,22 @@ Ví dụ:
         const otherSettlements = settleData.otherDebtCards || [];
 
         // Phân loại: Đơn mua hàng (email_type='ORDER' hoặc folder='MUAHANG') vs Giao dịch ngân hàng (thẻ, debit)
-        const orderItems = rawItems.filter(it => {
+        const allOrderItems = rawItems.filter(it => {
             return it.email_type === 'ORDER' || it.folder === 'MUAHANG' || it.item_type === 'ORDER' || it.direction === 'ORDER';
         });
-        const bankItems = rawItems.filter(it => !orderItems.includes(it));
+        const allBankItems = rawItems.filter(it => !allOrderItems.includes(it));
+
+        // Tự động gộp cặp Mail Mua hàng + Mail Trừ tiền cùng số tiền & gần ngày thành 1 thẻ duy nhất chống nhập 2 lần
+        const { pairs: pairedEmailItems, unpairedOrders: orderItems, unpairedBanks: bankItems } = t1_buildEmailPairs(allOrderItems, allBankItems);
         const supplyItems = Array.isArray(window.t1_pendingSupplyItems) ? window.t1_pendingSupplyItems : [];
 
-        const totalActionsCount = urgentSettlements.length + orderItems.length + bankItems.length + supplyItems.length;
+        const totalActionsCount = urgentSettlements.length + pairedEmailItems.length + orderItems.length + bankItems.length + supplyItems.length;
 
-        // Tự động xác định tab mặc định ưu tiên việc khẩn cấp (thẻ đến hạn > đơn mua > ngân hàng > đồ dùng)
-        if (!window.t1_activeEmailSubTab || (window.t1_activeEmailSubTab === 'orders' && orderItems.length === 0 && urgentSettlements.length > 0)) {
+        // Tự động xác định tab mặc định ưu tiên việc khẩn cấp (thẻ đến hạn > đơn mua/ghép cặp > ngân hàng > đồ dùng)
+        if (!window.t1_activeEmailSubTab || (window.t1_activeEmailSubTab === 'orders' && orderItems.length === 0 && pairedEmailItems.length === 0 && urgentSettlements.length > 0)) {
             if (urgentSettlements.length > 0) {
                 window.t1_activeEmailSubTab = 'settle';
-            } else if (orderItems.length > 0) {
+            } else if (pairedEmailItems.length > 0 || orderItems.length > 0) {
                 window.t1_activeEmailSubTab = 'orders';
             } else if (bankItems.length > 0) {
                 window.t1_activeEmailSubTab = 'bank';
@@ -5550,6 +5729,66 @@ Ví dụ:
         const activeTab = window.t1_activeEmailSubTab;
         const pendingOrders = window.t1_pendingOrdersForLinking || [];
         const hasPendingOrders = pendingOrders.length > 0;
+
+        // 0. Render khối Cặp Email Mua hàng + Trừ tiền ĐÃ GHÉP CẶP (1 bấm xử lý cả 2 mail, không bao giờ nhập trùng)
+        let pairedListHtml = '';
+        if (pairedEmailItems.length > 0) {
+            pairedListHtml += `
+            <div class="bg-teal-50/70 border border-teal-300/90 rounded-xl p-2 space-y-1.5">
+              <div class="flex items-center justify-between gap-1 px-0.5">
+                <div class="text-[10px] font-black text-teal-800 uppercase tracking-wide flex items-center gap-1">
+                  <span>🔗</span> <span>Đã ghép cặp Mua hàng + Trừ tiền (${pairedEmailItems.length}) · Duyệt 1 lần xử lý cả 2 mail</span>
+                </div>
+              </div>`;
+            pairedEmailItems.forEach(pair => {
+                const o = pair.order;
+                const b = pair.bank;
+                window.t1_registerEmailViewerItem(o);
+                window.t1_registerEmailViewerItem(b);
+                const details = (typeof o.order_details === 'string') ? JSON.parse(o.order_details || '{}') : (o.order_details || {});
+                const rawDate = b.tx_date || details.order_date || o.tx_date || '';
+                const dateDisplay = rawDate.length >= 10 ? `${rawDate.slice(8, 10)}/${rawDate.slice(5, 7)}` : rawDate;
+                const shopName = details.shop || o.shop || o.merchant || 'Mua hàng';
+                const cardName = (b.wallet_name || 'Thẻ/Ví').trim();
+                const amt = pair.amt;
+                let productSummary = '';
+                if (details.items && Array.isArray(details.items) && details.items.length > 0) {
+                    productSummary = details.items.map(p => `${p.product_name || p.name || p.tenSP || 'Sản phẩm'} x${p.quantity || p.qty || 1}`).join(', ');
+                } else {
+                    productSummary = o.subject || shopName;
+                }
+                const safeDesc = String(productSummary || '').replace(/"/g, '&quot;');
+                const safeOrderNum = details.order_number || o.order_id || '';
+
+                pairedListHtml += `
+                <div id="t1-email-pair-${o.id}-${b.id}" class="bg-white rounded-xl border border-teal-200 p-2 space-y-1.5 shadow-2xs">
+                  <div class="flex items-center justify-between gap-1.5">
+                    <div class="flex items-center gap-1 min-w-0 flex-wrap">
+                      <span class="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-sky-100 text-sky-800 border border-sky-300 shrink-0">📦 ${shopName}</span>
+                      <span class="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-rose-100 text-rose-800 border border-rose-300 shrink-0">💳 ${cardName}</span>
+                      <span class="text-[10px] font-mono text-slate-500 font-semibold shrink-0">${dateDisplay}</span>
+                      <button type="button" onclick="t1_openEmailRawViewerById(${o.id})" title="Xem email Mua hàng gốc" class="px-1 py-0.2 rounded bg-slate-50 hover:bg-sky-50 text-sky-700 border border-sky-200 text-[9px] font-bold cursor-pointer">👁️ Mua</button>
+                      <button type="button" onclick="t1_openEmailRawViewerById(${b.id})" title="Xem email Trừ tiền gốc" class="px-1 py-0.2 rounded bg-slate-50 hover:bg-amber-50 text-amber-700 border border-amber-200 text-[9px] font-bold cursor-pointer">👁️ Thẻ</button>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <span class="text-xs font-mono font-black text-rose-600 whitespace-nowrap">-${amt.toLocaleString()} ¥</span>
+                      <button type="button" onclick="t1_unpairEmailPair(${o.id}, ${b.id})" title="Tách 2 email này ra riêng nếu ghép nhầm" class="px-1 py-0.2 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 text-[9px] font-bold cursor-pointer">✂️</button>
+                      <button type="button" onclick="t1_dismissEmailPair(${o.id}, ${b.id})" title="Bỏ qua cả 2 email này" class="w-4 h-4 flex items-center justify-center text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded cursor-pointer text-[11px]">✕</button>
+                    </div>
+                  </div>
+                  <div class="text-[11px] font-bold text-slate-800 leading-snug line-clamp-2" title="${safeDesc}">
+                    ${safeDesc}${safeOrderNum ? ` <span class="font-mono text-[9.5px] font-normal text-slate-500">(#${safeOrderNum})</span>` : ''}
+                  </div>
+                  <div class="grid grid-cols-4 gap-1 pt-1 border-t border-teal-100">
+                    <button type="button" onclick="t1_openPairedTxFromEmail('MUA_BUON', ${o.id}, ${b.id})" class="bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-bold text-[10px] py-1 px-1 rounded-lg transition cursor-pointer whitespace-nowrap">+ Buôn</button>
+                    <button type="button" onclick="t1_openPairedTxFromEmail('MUA_DUNG', ${o.id}, ${b.id})" class="bg-rose-600 hover:bg-rose-500 active:scale-95 text-white font-bold text-[10px] py-1 px-1 rounded-lg transition cursor-pointer whitespace-nowrap">- Dùng</button>
+                    <button type="button" onclick="t1_openPairedTxFromEmail('CHO_MUON', ${o.id}, ${b.id})" class="bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-bold text-[10px] py-1 px-1 rounded-lg transition cursor-pointer whitespace-nowrap">🤝 Công nợ</button>
+                    <button type="button" onclick="t1_openPairedTxFromEmail('MUA_MIX', ${o.id}, ${b.id})" class="bg-purple-600 hover:bg-purple-500 active:scale-95 text-white font-bold text-[10px] py-1 px-1 rounded-lg transition cursor-pointer whitespace-nowrap">⚡ Mix</button>
+                  </div>
+                </div>`;
+            });
+            pairedListHtml += `</div>`;
+        }
 
         // 1. Render Danh sách Tất Toán Thẻ Đến Hạn
         let settleListHtml = '';
@@ -5615,9 +5854,9 @@ Ví dụ:
             }
         }
 
-        // 2. Render danh sách Đơn mua hàng
+        // 2. Render danh sách Đơn mua hàng (chưa ghép cặp)
         let ordersListHtml = '';
-        if (orderItems.length === 0) {
+        if (orderItems.length === 0 && pairedEmailItems.length === 0) {
             ordersListHtml = '<div class="p-3 text-center text-slate-400 text-xs italic bg-slate-50 rounded-xl border border-slate-200/80">Chưa có đơn mua hàng nào chờ duyệt.</div>';
         } else {
             orderItems.forEach(it => {
@@ -5629,6 +5868,8 @@ Ví dụ:
                 const shopName = details.shop || it.shop || it.merchant || 'Mua hàng';
                 const amt = Math.round(Number(details.total_amount || it.amount || 0));
                 const gmailUrl = window.t1_buildGmailMessageUrl(it.message_id);
+                const dupHit = t1_findExistingAppDuplicate(it, true);
+                const dupDateDisp = dupHit && dupHit.date && dupHit.date.length >= 10 ? `${dupHit.date.slice(8, 10)}/${dupHit.date.slice(5, 7)}` : '';
 
                 let productSummary = '';
                 if (details.items && Array.isArray(details.items) && details.items.length > 0) {
@@ -5641,7 +5882,7 @@ Ví dụ:
                 const accountStr = details.account || it.account || '';
 
                 ordersListHtml += `
-                <div id="t1-email-item-${id}" class="bg-indigo-50/40 rounded-xl border border-indigo-200/80 p-2.5 hover:border-indigo-300 transition space-y-1.5 shadow-2xs">
+                <div id="t1-email-item-${id}" class="bg-indigo-50/40 rounded-xl border ${dupHit ? 'border-amber-400 ring-1 ring-amber-200' : 'border-indigo-200/80'} p-2.5 hover:border-indigo-300 transition space-y-1.5 shadow-2xs">
                   <!-- Hàng 1: Shop + Ngày + Link Mail + Số tiền + Bỏ qua -->
                   <div class="flex items-center justify-between gap-1.5">
                     <div class="flex items-center gap-1 min-w-0">
@@ -5669,6 +5910,12 @@ Ví dụ:
                     </div>` : ''}
                   </div>
 
+                  ${dupHit ? `
+                  <div class="flex items-center justify-between gap-1.5 bg-amber-100/80 border border-amber-300 rounded-lg px-2 py-1 text-[10px] text-amber-900">
+                    <span class="truncate font-semibold" title="Đã có trên App: ${String(dupHit.label || '').replace(/"/g, '&quot;')}">⚠️ Đã có trên App (${dupHit.wallet_name || 'Ví'} · ${dupDateDisp} · ${dupHit.label})</span>
+                    <button type="button" onclick="t1_dismissEmailLog(${id}, true)" class="px-1.5 py-0.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded text-[9.5px] cursor-pointer shrink-0 whitespace-nowrap">✓ Đã nhập (Ẩn)</button>
+                  </div>` : ''}
+
                   <!-- Hàng 3: 4 nút thao tác chia đều gọn đẹp trên điện thoại -->
                   <div class="grid grid-cols-4 gap-1 pt-1 border-t border-indigo-100">
                     <button type="button" onclick="t1_openTxFromEmail('MUA_BUON', ${id})" class="bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-bold text-[10.5px] py-1.5 px-1 rounded-lg transition cursor-pointer flex items-center justify-center gap-0.5 shadow-2xs whitespace-nowrap" title="Nhập hàng kinh doanh vào Kho (Tab 3)">
@@ -5689,9 +5936,9 @@ Ví dụ:
             });
         }
 
-        // 3. Render danh sách Giao dịch trừ tiền / ngân hàng
+        // 3. Render danh sách Giao dịch trừ tiền / ngân hàng (chưa ghép cặp)
         let bankListHtml = '';
-        if (bankItems.length === 0) {
+        if (bankItems.length === 0 && pairedEmailItems.length === 0) {
             bankListHtml = '<div class="p-3 text-center text-slate-400 text-xs italic bg-slate-50 rounded-xl border border-slate-200/80">Chưa có giao dịch trừ tiền nào chờ duyệt.</div>';
         } else {
             bankItems.forEach(it => {
@@ -5708,6 +5955,8 @@ Ví dụ:
                 const isFbMsg = String(it.sender || '').toUpperCase() === 'FACEBOOK_MESSENGER' || String(it.message_id || '').startsWith('FB_');
                 const safeDesc = merchant.replace(/"/g, '&quot;');
                 const gmailUrl = isFbMsg ? '' : window.t1_buildGmailMessageUrl(it.message_id);
+                const dupHit = !isThu ? t1_findExistingAppDuplicate(it, false) : null;
+                const dupDateDisp = dupHit && dupHit.date && dupHit.date.length >= 10 ? `${dupHit.date.slice(8, 10)}/${dupHit.date.slice(5, 7)}` : '';
                 let safeOrderNum = isFbMsg ? (it.subject || 'Tin nhắn Facebook Messenger') : '1回払い';
                 if (!isFbMsg && it.raw_body) {
                     const oM = it.raw_body.match(/ORDER#?[A-Za-z0-9\-]+/i) || it.raw_body.match(/(?:注文番号|注文ID)[：:\s]*([A-Za-z0-9\-]+)/i);
@@ -5716,7 +5965,7 @@ Ví dụ:
                 }
 
                 bankListHtml += `
-                <div id="t1-email-item-${id}" class="${isFbMsg ? 'bg-blue-50/40 border-blue-200/80 hover:border-blue-300' : 'bg-amber-50/40 border-amber-200/80 hover:border-amber-300'} rounded-xl border px-2 py-1.5 transition space-y-1 shadow-2xs">
+                <div id="t1-email-item-${id}" class="${isFbMsg ? 'bg-blue-50/40 border-blue-200/80 hover:border-blue-300' : (dupHit ? 'bg-amber-50/70 border-amber-400 ring-1 ring-amber-200' : 'bg-amber-50/40 border-amber-200/80 hover:border-amber-300')} rounded-xl border px-2 py-1.5 transition space-y-1 shadow-2xs">
                   <!-- Hàng 1 gọn: Thẻ/Ví + Ngày + Nội dung + Gốc/Gmail + Số tiền + Bỏ qua -->
                   <div class="flex items-center justify-between gap-1.5">
                     <div class="flex items-center gap-1 min-w-0 flex-1">
@@ -5735,6 +5984,17 @@ Ví dụ:
                       <button type="button" onclick="t1_dismissEmailLog(${id})" title="Bỏ qua giao dịch này" class="w-4 h-4 flex items-center justify-center text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded cursor-pointer text-[11px] transition">✕</button>
                     </div>
                   </div>
+
+                  ${dupHit ? `
+                  <div class="flex items-center justify-between gap-1 bg-amber-100/90 border border-amber-300 rounded-lg px-2 py-0.5 text-[9.5px] text-amber-950">
+                    <span class="truncate font-semibold" title="${String(dupHit.label || '').replace(/"/g, '&quot;')}">
+                      ${dupHit.isPendingCard ? `⏳ Khớp đơn chờ thẻ: ${dupHit.label} (${dupDateDisp})` : `⚠️ Đã có trên App (${dupHit.wallet_name || 'Ví'} · ${dupDateDisp} · ${dupHit.label})`}
+                    </span>
+                    <div class="flex items-center gap-1 shrink-0">
+                      ${dupHit.isPendingCard && dupHit.module === 'Purchase' ? `<button type="button" onclick="t1_quickLinkBankToDupOrder(${id}, '${String(dupHit.rawId || dupHit.id).replace(/'/g, "\\'")}')" class="px-1.5 py-0.5 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded text-[9px] cursor-pointer whitespace-nowrap">🔗 Gắn thẻ</button>` : ''}
+                      <button type="button" onclick="t1_dismissEmailLog(${id}, true)" class="px-1.5 py-0.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded text-[9px] cursor-pointer whitespace-nowrap">✓ Ẩn</button>
+                    </div>
+                  </div>` : ''}
 
                   <!-- Hàng 2 gọn: 6 nút thao tác -->
                   <div class="grid grid-cols-6 gap-1">
@@ -5847,7 +6107,7 @@ Ví dụ:
             <!-- 📦 Mua hàng -->
             <div id="t1-subtab-btn-orders" onclick="t1_switchEmailSubTab('orders')" class="${activeTab === 'orders' ? 'relative bg-indigo-100/90 border-2 border-indigo-500 ring-2 ring-indigo-200/60 p-1.5 rounded-xl cursor-pointer shadow-xs active:scale-95 transition-all select-none' : 'relative bg-indigo-50/80 border border-indigo-200/80 p-1.5 rounded-xl cursor-pointer hover:bg-indigo-100 hover:border-indigo-400 active:scale-95 transition-all shadow-2xs select-none'}" title="Xem danh sách đơn mua hàng từ email">
               <p class="text-[8.5px] sm:text-[9.5px] font-bold text-indigo-700 flex items-center justify-center gap-0.5 whitespace-nowrap">📦 Mua hàng</p>
-              <p class="text-[11px] sm:text-xs font-black text-indigo-950 mt-0.5"><span id="t1-subtab-badge-orders">${orderItems.length}</span> đơn</p>
+              <p class="text-[11px] sm:text-xs font-black text-indigo-950 mt-0.5"><span id="t1-subtab-badge-orders">${orderItems.length + pairedEmailItems.length}</span> đơn${pairedEmailItems.length > 0 ? ` <span class="text-[9px] text-teal-700">(${pairedEmailItems.length}🔗)</span>` : ''}</p>
             </div>
 
             <!-- 💳 Trừ tiền -->
@@ -5870,6 +6130,7 @@ Ví dụ:
           </div>
 
           <div class="space-y-1.5 ${(activeTab === 'orders' && (totalActionsCount > 0 || hasPendingOrders)) ? '' : 'hidden'}" id="t1-email-inbox-orders-pane">
+            ${pairedListHtml}
             ${ordersListHtml}
           </div>
 
@@ -5885,6 +6146,7 @@ Ví dụ:
               </button>
             </div>` : ''}
 
+            ${pairedListHtml}
             <div class="space-y-1.5" id="t1-email-inbox-bank-list">
               ${bankListHtml}
             </div>
@@ -6169,8 +6431,8 @@ Ví dụ:
         }
     };
 
-    window.t1_openTxFromEmail = function(actionType, id) {
-        const item = (window.t1_pendingEmailTransactions || []).find(x => x.id === id);
+    window.t1_openTxFromEmail = function(actionType, id, overrideItem = null) {
+        const item = overrideItem || (window.t1_pendingEmailTransactions || []).find(x => x.id === id);
         if (!item) {
             showToast("⚠️ Không tìm thấy giao dịch email này!", true);
             return;
@@ -6684,9 +6946,15 @@ Ví dụ:
         }
     };
 
-    window.t1_dismissEmailLog = function(id) {
+    window.t1_dismissEmailLog = function(idOrIds, skipConfirm = false) {
+        const targetIds = Array.isArray(idOrIds)
+            ? idOrIds.map(v => Number(v)).filter(v => !isNaN(v) && v > 0)
+            : [Number(idOrIds)].filter(v => !isNaN(v) && v > 0);
+        if (targetIds.length === 0) return;
+
         const doDismiss = async () => {
-            window.t1_pendingEmailTransactions = (window.t1_pendingEmailTransactions || []).filter(x => x.id !== id);
+            const idSet = new Set(targetIds);
+            window.t1_pendingEmailTransactions = (window.t1_pendingEmailTransactions || []).filter(x => !idSet.has(Number(x.id)));
             const wrapper = document.getElementById('t1-email-review-wrapper');
             if (wrapper) {
                 wrapper.innerHTML = t1_renderEmailReviewInboxHtml(window.t1_pendingEmailTransactions || []);
@@ -6696,24 +6964,30 @@ Ví dụ:
             }
 
             try {
+                const payload = targetIds.length > 1 ? { id: targetIds[0], ids: targetIds } : { id: targetIds[0] };
                 if (typeof callServerMasterRouter === 'function') {
-                    await callServerMasterRouter({ action: 'dismissKianEmailLog', args: [{ id }] });
+                    await callServerMasterRouter({ action: 'dismissKianEmailLog', args: [payload] });
                 } else {
                     await fetch('/api/gas', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json', 'Authorization': t1_getApiAuthHeader() },
-                        body: JSON.stringify({ action: 'dismissKianEmailLog', args: [{ id }] })
+                        body: JSON.stringify({ action: 'dismissKianEmailLog', args: [payload] })
                     });
+                }
+                if (typeof t1_triggerGasGmailSync === 'function') {
+                    t1_triggerGasGmailSync('updateProcessedLabels');
                 }
             } catch (e) {
                 console.error('dismissKianEmailLog error:', e);
             }
         };
 
-        if (typeof showConfirmModal === 'function') {
+        if (!skipConfirm && typeof showConfirmModal === 'function') {
             showConfirmModal({
-                title: '🗑️ Bỏ Qua Email Giao Dịch',
-                message: 'Bạn có chắc muốn bỏ qua giao dịch email này không?',
+                title: targetIds.length > 1 ? '🗑️ Bỏ Qua Cả Cặp Email' : '🗑️ Bỏ Qua Email Giao Dịch',
+                message: targetIds.length > 1
+                    ? 'Bạn có chắc muốn bỏ qua CẢ 2 email (Mua hàng + Trừ tiền) trong cặp này không?'
+                    : 'Bạn có chắc muốn bỏ qua giao dịch email này không?',
                 confirmText: 'Bỏ Qua',
                 confirmColor: 'bg-slate-700 hover:bg-slate-800',
                 onConfirm: doDismiss
@@ -6724,7 +6998,16 @@ Ví dụ:
     };
 
     window.t1_completeEmailReviewItem = async function(id, type, txId) {
-        window.t1_pendingEmailTransactions = (window.t1_pendingEmailTransactions || []).filter(x => x.id !== id);
+        const pairedMap = window.t1_emailPairedLogIdsMap || {};
+        const fromActive = (window.activeEmailReviewItem && Array.isArray(window.activeEmailReviewItem._pairedLogIds) && window.activeEmailReviewItem._pairedLogIds.includes(Number(id)))
+            ? window.activeEmailReviewItem._pairedLogIds
+            : null;
+        const pairedList = fromActive || pairedMap[id] || [id];
+        const targetIds = Array.from(new Set([id, ...pairedList].map(v => Number(v)).filter(v => !isNaN(v) && v > 0)));
+        const idSet = new Set(targetIds);
+        targetIds.forEach(tid => { if (pairedMap[tid]) delete pairedMap[tid]; });
+
+        window.t1_pendingEmailTransactions = (window.t1_pendingEmailTransactions || []).filter(x => !idSet.has(Number(x.id)));
         const wrapper = document.getElementById('t1-email-review-wrapper');
         if (wrapper) {
             wrapper.innerHTML = t1_renderEmailReviewInboxHtml(window.t1_pendingEmailTransactions || []);
@@ -6734,16 +7017,17 @@ Ví dụ:
         }
 
         try {
+            const payload = { id: targetIds[0] || id, ids: targetIds, status: 'PROCESSED', linkedType: type, linkedTxId: txId };
             if (typeof callServerMasterRouter === 'function') {
-                await callServerMasterRouter({ action: 'updateKianEmailLogStatus', args: [{ id, status: 'PROCESSED', linkedType: type, linkedTxId: txId }] });
+                await callServerMasterRouter({ action: 'updateKianEmailLogStatus', args: [payload] });
             } else {
                 await fetch('/api/gas', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'Authorization': t1_getApiAuthHeader() },
-                    body: JSON.stringify({ action: 'updateKianEmailLogStatus', args: [{ id, status: 'PROCESSED', linkedType: type, linkedTxId: txId }] })
+                    body: JSON.stringify({ action: 'updateKianEmailLogStatus', args: [payload] })
                 });
             }
-            // Gọi Google Apps Script cập nhật nhãn "Đã lên đơn" và sao vàng trong Gmail ngay lập tức
+            // Gọi Google Apps Script cập nhật nhãn "Đã lên đơn" và dọn hộp thư đến trong Gmail ngay lập tức
             if (typeof t1_triggerGasGmailSync === 'function') {
                 t1_triggerGasGmailSync('updateProcessedLabels');
             } else {
