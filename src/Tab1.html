@@ -3153,54 +3153,44 @@ Ví dụ:
                 }
 
                 bankListHtml += `
-                <div id="t1-email-item-${id}" class="${isFbMsg ? 'bg-blue-50/40 border-blue-200/80 hover:border-blue-300' : 'bg-amber-50/40 border-amber-200/80 hover:border-amber-300'} rounded-xl border p-2.5 transition space-y-1.5 shadow-2xs">
-                  <!-- Hàng 1: Thẻ/Ví + Ngày + Link Mail/Messenger + Số tiền + Bỏ qua -->
+                <div id="t1-email-item-${id}" class="${isFbMsg ? 'bg-blue-50/40 border-blue-200/80 hover:border-blue-300' : 'bg-amber-50/40 border-amber-200/80 hover:border-amber-300'} rounded-xl border px-2 py-1.5 transition space-y-1 shadow-2xs">
+                  <!-- Hàng 1 gọn: Thẻ/Ví + Ngày + Nội dung + Gốc/Gmail + Số tiền + Bỏ qua -->
                   <div class="flex items-center justify-between gap-1.5">
-                    <div class="flex items-center gap-1 min-w-0">
-                      <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${isThu ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-rose-100 text-rose-800 border border-rose-300'} shrink-0">
+                    <div class="flex items-center gap-1 min-w-0 flex-1">
+                      <span class="px-1.5 py-0.2 rounded text-[9.5px] font-bold ${isThu ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-rose-100 text-rose-800 border border-rose-300'} shrink-0">
                         ${isFbMsg ? '💬' : '💳'} ${safeCard}
                       </span>
-                      <span class="text-[10.5px] text-slate-500 font-semibold shrink-0">${dateDisplay}</span>
-                      ${isFbMsg ? `<span class="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[9.5px] font-bold shrink-0">Messenger</span>` : ''}
-                      <button type="button" onclick="t1_openEmailRawViewerById(${id})" title="Xem nội dung gốc" class="px-1.5 py-0.5 rounded bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 text-[9.5px] font-bold cursor-pointer transition shrink-0">👁️ Gốc</button>
-                      ${gmailUrl ? `<a href="${gmailUrl}" target="_blank" rel="noopener noreferrer" title="Mở email gốc trên Gmail" class="px-1.5 py-0.5 rounded bg-sky-600 hover:bg-sky-700 text-white text-[9.5px] font-bold transition shrink-0">📧 Gmail</a>` : ''}
+                      <span class="text-[10px] font-mono text-slate-500 font-semibold shrink-0">${dateDisplay}</span>
+                      <span class="text-[11px] font-bold text-slate-800 truncate flex-1 min-w-0" title="${safeDesc}${safeOrderNum && safeOrderNum !== '1回払い' ? ' • ' + safeOrderNum : ''}">${safeDesc}</span>
+                      <button type="button" onclick="t1_openEmailRawViewerById(${id})" title="Xem nội dung gốc" class="px-1 py-0.2 rounded bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 text-[9px] font-bold cursor-pointer transition shrink-0">👁️</button>
+                      ${gmailUrl ? `<a href="${gmailUrl}" target="_blank" rel="noopener noreferrer" title="Mở email gốc trên Gmail" class="px-1 py-0.2 rounded bg-sky-600 hover:bg-sky-700 text-white text-[9px] font-bold transition shrink-0">📧</a>` : ''}
                     </div>
                     <div class="flex items-center gap-1 shrink-0">
-                      <span class="text-xs font-black ${amt <= 0 ? 'text-amber-700 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded-lg text-[10px]' : (isThu ? 'text-emerald-600' : 'text-rose-600')} whitespace-nowrap">
-                        ${amt <= 0 ? '❓ Nhập số tiền' : `${signStr}${amt.toLocaleString()} ¥`}
+                      <span class="text-[11.5px] font-mono font-black ${amt <= 0 ? 'text-amber-700 bg-amber-100 border border-amber-300 px-1.5 py-0.2 rounded text-[9.5px]' : (isThu ? 'text-emerald-600' : 'text-rose-600')} whitespace-nowrap">
+                        ${amt <= 0 ? '❓ Nhập tiền' : `${signStr}${amt.toLocaleString()} ¥`}
                       </span>
-                      <button type="button" onclick="t1_dismissEmailLog(${id})" title="Bỏ qua giao dịch này" class="w-5 h-5 flex items-center justify-center text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-md cursor-pointer text-xs transition">✕</button>
+                      <button type="button" onclick="t1_dismissEmailLog(${id})" title="Bỏ qua giao dịch này" class="w-4 h-4 flex items-center justify-center text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded cursor-pointer text-[11px] transition">✕</button>
                     </div>
                   </div>
 
-                  <!-- Hàng 2: Nội dung giao dịch đầy đủ -->
-                  <div class="space-y-0.5">
-                    <div class="text-[11.5px] font-bold text-slate-800 leading-snug break-words" title="${safeDesc}">
-                      ${safeDesc}
-                    </div>
-                    <div class="text-[10px] font-mono text-slate-500 truncate">
-                      ${safeOrderNum}
-                    </div>
-                  </div>
-
-                  <!-- Hàng 3: 6 nút thao tác (Thu Chi | Công nợ | Đơn | Nhóm | Mix | Chuyển ví) -->
-                  <div class="grid grid-cols-3 sm:grid-cols-6 gap-1 pt-1 border-t border-amber-200/60">
-                    <button type="button" onclick="t1_openTxFromEmail('THU_CHI', ${id})" class="${isThu ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-rose-600 hover:bg-rose-500'} active:scale-95 text-white font-bold text-[10px] sm:text-[10.5px] py-1.5 px-0.5 rounded-lg transition cursor-pointer flex items-center justify-center shadow-2xs whitespace-nowrap" title="Ghi vào Thu Chi gia đình (Tab 2) — tự chọn sẵn Thu hoặc Chi">
+                  <!-- Hàng 2 gọn: 6 nút thao tác -->
+                  <div class="grid grid-cols-6 gap-1">
+                    <button type="button" onclick="t1_openTxFromEmail('THU_CHI', ${id})" class="${isThu ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-rose-600 hover:bg-rose-500'} active:scale-95 text-white font-bold text-[9.5px] py-1 px-0.5 rounded-md transition cursor-pointer flex items-center justify-center whitespace-nowrap" title="Ghi vào Thu Chi gia đình (Tab 2)">
                       Thu Chi
                     </button>
-                    <button type="button" onclick="t1_openTxFromEmail('CHO_MUON', ${id})" class="bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-bold text-[10px] sm:text-[10.5px] py-1.5 px-0.5 rounded-lg transition cursor-pointer flex items-center justify-center shadow-2xs whitespace-nowrap" title="Ghi Công nợ / Tất toán nợ (Tab 4)">
+                    <button type="button" onclick="t1_openTxFromEmail('CHO_MUON', ${id})" class="bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-bold text-[9.5px] py-1 px-0.5 rounded-md transition cursor-pointer flex items-center justify-center whitespace-nowrap" title="Ghi Công nợ / Tất toán nợ (Tab 4)">
                       Công nợ
                     </button>
-                    <button type="button" onclick="t1_openLinkBankToOrderModal(${id})" class="bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-[10px] sm:text-[10.5px] py-1.5 px-0.5 rounded-lg transition cursor-pointer flex items-center justify-center shadow-2xs whitespace-nowrap" title="Chọn đơn chờ hoàn tiền hoặc gắn vào đơn đang Chờ mail">
+                    <button type="button" onclick="t1_openLinkBankToOrderModal(${id})" class="bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-[9.5px] py-1 px-0.5 rounded-md transition cursor-pointer flex items-center justify-center whitespace-nowrap" title="Gắn đơn mua hàng / hoàn tiền">
                       Đơn
                     </button>
-                    <button type="button" onclick="t1_openTripExpenseFromBankEmail(${id})" class="bg-teal-600 hover:bg-teal-500 active:scale-95 text-white font-bold text-[10px] sm:text-[10.5px] py-1.5 px-0.5 rounded-lg transition cursor-pointer flex items-center justify-center shadow-2xs whitespace-nowrap" title="Ghi chi tiêu Chuyến đi / Chia nhóm (Tab 7)">
+                    <button type="button" onclick="t1_openTripExpenseFromBankEmail(${id})" class="bg-teal-600 hover:bg-teal-500 active:scale-95 text-white font-bold text-[9.5px] py-1 px-0.5 rounded-md transition cursor-pointer flex items-center justify-center whitespace-nowrap" title="Ghi chi tiêu Chuyến đi / Chia nhóm (Tab 7)">
                       Nhóm
                     </button>
-                    <button type="button" onclick="t1_openTxFromEmail('MUA_MIX', ${id})" class="bg-violet-600 hover:bg-violet-500 active:scale-95 text-white font-bold text-[10px] sm:text-[10.5px] py-1.5 px-0.5 rounded-lg transition cursor-pointer flex items-center justify-center shadow-2xs whitespace-nowrap" title="Chia hóa đơn Hỗn hợp (Gia đình + Công nợ + Nhóm + Kinh doanh)">
+                    <button type="button" onclick="t1_openTxFromEmail('MUA_MIX', ${id})" class="bg-violet-600 hover:bg-violet-500 active:scale-95 text-white font-bold text-[9.5px] py-1 px-0.5 rounded-md transition cursor-pointer flex items-center justify-center whitespace-nowrap" title="Chia hóa đơn Hỗn hợp">
                       Mix
                     </button>
-                    <button type="button" onclick="t1_openTransferFromBankEmail(${id})" class="bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-bold text-[10px] sm:text-[10.5px] py-1.5 px-0.5 rounded-lg transition cursor-pointer flex items-center justify-center shadow-2xs whitespace-nowrap" title="Chuyển tiền nội bộ giữa các ví (nạp/rút ATM, chuyển khoản qua lại)">
+                    <button type="button" onclick="t1_openTransferFromBankEmail(${id})" class="bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-bold text-[9.5px] py-1 px-0.5 rounded-md transition cursor-pointer flex items-center justify-center whitespace-nowrap" title="Chuyển tiền nội bộ giữa các ví">
                       Chuyển ví
                     </button>
                   </div>
@@ -13088,17 +13078,9 @@ Ví dụ:
             return;
         }
 
-        // Dự phòng Regex nếu AI lỗi mạng
-        const isCredit = isSelectedWalletCredit();
-        const entries = parseBankStatementRaw(content, isCredit, getSelectedWalletStatementTemplate('FILE'));
-        window.rec_currentParsedEntries = entries;
-        updateReconcilePreview(entries);
-        if (labelEl) labelEl.textContent = entries.length > 0 ? `📄 Đã nạp (${entries.length} GD): ${fileName}` : `📄 ${fileName}`;
-        if (entries.length === 0) {
-            showToast("⚠️ Chưa nhận diện được dòng giao dịch nào trong file này.", true);
-        } else {
-            showToast(`✅ Đã nhận diện ${entries.length} giao dịch (dự phòng Regex).`);
-        }
+        window.rec_currentParsedEntries = [];
+        updateReconcilePreview([]);
+        if (labelEl) labelEl.textContent = `⚠️ Không đọc được file: ${fileName}`;
     }
 
     function t1_formatMultilineBankTextToHorizontal(rawText) {

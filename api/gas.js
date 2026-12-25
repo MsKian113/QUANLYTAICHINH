@@ -9501,13 +9501,17 @@ export default async function handler(req, res) {
 - Các khoản chi ra, rút tiền, chuyển khoản đi, phí chuyển khoản, cột 出金 / お支払金額 / 支払 / 引出, hoặc số có dấu trừ (- / ▲ / △) => BẮT BUỘC "direction": "CHI".
 - Các khoản tiền vào, nhận lương, nạp tiền, hoàn tiền, cột 入金 / お預り金額 / 預入, hoặc số dương không dấu khi sao kê dùng dấu trừ (-) cho khoản chi (vd Rakuten Bank: "-32,100" là CHI, "240,000" là THU) => "direction": "THU".`;
 
-        const prompt = `Bạn là chuyên gia kế toán bóc tách sao kê ngân hàng và thẻ tín dụng Nhật Bản (Resona, MUFG/UFJ, SMBC, Rakuten Bank, PayPay Bank, Yucho, Mizuho, SBI, Sony Bank, Revolut, Rakuten Card, Vpass/Amazon, Aeon, View Card, JCB...).
-${rawText ? `Dưới đây là nội dung sao kê (copy-paste hoặc file CSV/TXT):\n---\n${rawText.slice(0, 32000)}\n---` : `Hãy đọc kỹ toàn bộ các trang trong tài liệu sao kê đính kèm.`}
+        const buildStatementPrompt = (chunkText) => `Bạn là chuyên gia kế toán bóc tách sao kê ngân hàng và thẻ tín dụng Nhật Bản & quốc tế (Resona, MUFG/UFJ, SMBC, Rakuten Bank, PayPay Bank, Yucho, Mizuho, SBI, Sony Bank, Revolut, Rakuten Card, Vpass/Amazon, Aeon, View Card, JCB...).
+${chunkText ? `Dưới đây là nội dung sao kê (copy-paste hoặc file CSV/TXT):\n---\n${chunkText}\n---` : `Hãy đọc kỹ toàn bộ các trang trong tài liệu sao kê đính kèm.`}
 
 ${directionRules}
 
 QUY TẮC QUAN TRỌNG:
 1. NGÀY THÁNG ("date": "YYYY-MM-DD"):
+   - Nếu là Revolut CSV (có cột Started Date, Completed Date, Description, Amount, Fee, Currency, State, Balance):
+     * BỎ QUA hoàn toàn các dòng có State là REVERTED, DECLINED, FAILED, CANCELLED, PENDING (hoặc tiếng Nhật: キャンセル, 失敗, 取消済, 保留中). Chỉ lấy dòng COMPLETED / 完了!
+     * Dùng cột Completed Date (nếu trống thì lấy Started Date), bỏ phần giờ phút giây HH:MM:SS => chỉ giữ "YYYY-MM-DD".
+     * Cột Amount: số âm (vd -5782) => "direction": "CHI", amount = 5782; số dương (vd 100000) => "direction": "THU", amount = 100000. Không nhầm cột Fee hoặc Balance thành Amount!
    - Nếu CSV tách 3 cột năm/tháng/ngày (vd: "2026,12,23" hoặc 操作日(年),(月),(日)) => ghép lại thành "2026-12-23".
    - Nếu là kiểu Nhật MM/DD không có năm (vd UFJ: "11/25", "12/10", "12/23") => số trước là THÁNG, số sau là NGÀY, dùng năm ${defaultYear} (vd "12/10" => "${defaultYear}-12-10").
    - Nếu là niên hiệu Nhật: 令和8年 (R8/R08) = 2026, 令和7年 (R7/R07) = 2025, công thức 2018 + số năm Reiwa.
@@ -9515,12 +9519,12 @@ QUY TẮC QUAN TRỌNG:
    - Nếu là tiếng Anh "Nov 6", "Dec 23" => "${defaultYear}-11-06", "${defaultYear}-12-23".
    - Nếu là DD/MM/YYYY (vd "24/11/2026") => "2026-11-24".
 2. SỐ TIỀN ("amount") & SỐ DƯ SAU GIAO DỊCH ("balance"):
-   - "amount" là số nguyên dương Yên Nhật (JPY) của giao dịch.
+   - "amount" là số nguyên dương (JPY) của giao dịch.
    - CẢNH BÁO: KHÔNG lấy số tiền thuế nằm trong ngoặc mô tả làm số tiền giao dịch! Ví dụ "振込手数料（内消費税 ￥13） -145 209,989" => amount là 145 (CHI), balance là 209989 (TUYỆT ĐỐI KHÔNG lấy 13!).
-   - "balance": nếu dòng có cột số dư sau giao dịch (残高 / 取引後残高 / 差引残高, vd "166,057", "6,578,707 円") => ghi số nguyên vào "balance". Nếu không có số dư => null.
+   - "balance": nếu dòng có cột số dư sau giao dịch (Balance / 残高 / 取引後残高 / 差引残高, vd "166,057", "6,578,707 円") => ghi số nguyên vào "balance". Nếu không có số dư => null.
 3. NỘI DUNG ("description"):
    - Lấy tên cửa hàng / nội dung giao dịch ngắn gọn, rõ ràng (bỏ bớt các dòng phụ như "支払先：...", "ご利用カード：...").
-4. Bóc tách ĐẦY ĐỦ TẤT CẢ các dòng giao dịch theo đúng thứ tự xuất hiện, không bỏ sót dòng nào!
+4. Bóc tách ĐẦY ĐỦ TẤT CẢ các dòng giao dịch hợp lệ theo đúng thứ tự xuất hiện, không bỏ sót dòng nào!
 
 Trả về mảng JSON thuần túy (không kèm markdown):
 [
@@ -9533,35 +9537,67 @@ Trả về mảng JSON thuần túy (không kèm markdown):
   }
 ]`;
 
-        try {
-          const contentsParts = [];
-          if (fileData && fileData.base64) {
-            contentsParts.push({
-              inlineData: {
-                mimeType: fileData.mimeType || 'application/pdf',
-                data: fileData.base64
-              }
-            });
-          }
-          contentsParts.push({ text: prompt });
-
-          const gRes = await callGasGeminiParts(SYSTEM_GEMINI_KEY, contentsParts, 0.1);
-          if (!gRes.ok) {
-            return res.status(200).json({ success: false, message: 'Lỗi kết nối Gemini AI (' + gRes.status + ')' });
-          }
-
-          let text = String(gRes.text || '').trim();
-          if (!text) {
-            return res.status(200).json({ success: false, message: 'AI không đọc được giao dịch nào trong sao kê này.' });
-          }
-
+        const parseAiJsonList = (rawOut) => {
+          let text = String(rawOut || '').trim();
+          if (!text) return [];
           if (text.startsWith('```json')) text = text.replace(/^```json/i, '').replace(/```$/i, '').trim();
           else if (text.startsWith('```')) text = text.replace(/^```/i, '').replace(/```$/i, '').trim();
-
+          const firstArr = text.indexOf('[');
+          const lastArr = text.lastIndexOf(']');
+          if (firstArr >= 0 && lastArr > firstArr) {
+            text = text.slice(firstArr, lastArr + 1);
+          }
           const parsed = JSON.parse(text);
-          const rawList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.items) ? parsed.items : null);
-          if (!Array.isArray(rawList)) {
-            return res.status(200).json({ success: false, message: 'Định dạng dữ liệu AI trả về không hợp lệ.' });
+          return Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.items) ? parsed.items : []);
+        };
+
+        try {
+          let rawList = [];
+
+          if (rawText && !(fileData && fileData.base64)) {
+            const lines = rawText.split(/\r?\n/).filter(l => l.trim() !== '');
+            const CHUNK_SIZE = 55;
+            if (lines.length > 65) {
+              // Tách file CSV/TXT lớn thành nhiều lô 55 dòng (giữ nguyên dòng tiêu đề) để AI không bao giờ bị cắt ngang JSON
+              const headerLine = lines[0];
+              const dataLines = lines.slice(1);
+              const chunks = [];
+              for (let i = 0; i < dataLines.length; i += CHUNK_SIZE) {
+                chunks.push([headerLine, ...dataLines.slice(i, i + CHUNK_SIZE)].join('\n'));
+              }
+              const chunkResults = await Promise.all(chunks.map(async (chunkStr) => {
+                const gRes = await callGasGeminiParts(SYSTEM_GEMINI_KEY, [{ text: buildStatementPrompt(chunkStr) }], 0.1);
+                if (!gRes.ok || !gRes.text) return [];
+                try { return parseAiJsonList(gRes.text); } catch (_) { return []; }
+              }));
+              chunkResults.forEach(arr => { if (Array.isArray(arr)) rawList.push(...arr); });
+            } else {
+              const gRes = await callGasGeminiParts(SYSTEM_GEMINI_KEY, [{ text: buildStatementPrompt(rawText.slice(0, 32000)) }], 0.1);
+              if (!gRes.ok) {
+                return res.status(200).json({ success: false, message: 'Lỗi kết nối Gemini AI (' + gRes.status + ')' });
+              }
+              rawList = parseAiJsonList(gRes.text);
+            }
+          } else {
+            const contentsParts = [];
+            if (fileData && fileData.base64) {
+              contentsParts.push({
+                inlineData: {
+                  mimeType: fileData.mimeType || 'application/pdf',
+                  data: fileData.base64
+                }
+              });
+            }
+            contentsParts.push({ text: buildStatementPrompt('') });
+            const gRes = await callGasGeminiParts(SYSTEM_GEMINI_KEY, contentsParts, 0.1);
+            if (!gRes.ok) {
+              return res.status(200).json({ success: false, message: 'Lỗi kết nối Gemini AI (' + gRes.status + ')' });
+            }
+            rawList = parseAiJsonList(gRes.text);
+          }
+
+          if (!Array.isArray(rawList) || rawList.length === 0) {
+            return res.status(200).json({ success: false, message: 'AI không đọc được giao dịch nào trong sao kê này.' });
           }
 
           const formatted = rawList.map((it, idx) => {
