@@ -14963,26 +14963,45 @@ Ví dụ:
     }
     window.escapeHtml = escapeHtml;
 
-    function openResolveFamilyModalByIndex(idx) {
-        const item = (window.rec_currentMissingAppItems || [])[idx];
-        if (item) {
-            item._itemIndex = idx;
-            openResolveFamilyModal(item);
+    function _buildResolveMissingBankItem(idxOrArr) {
+        const list = (window.rec_lastResult && window.rec_lastResult.missingInApp) || window.rec_currentMissingAppItems || [];
+        if (Array.isArray(idxOrArr)) {
+            const items = idxOrArr.map(i => list[i]).filter(Boolean);
+            if (items.length === 0) return null;
+            if (items.length === 1) {
+                const one = items[0];
+                one._itemIndex = idxOrArr[0];
+                return one;
+            }
+            const first = items[0];
+            const unitAmt = Math.round(Math.abs(Number(first.amount) || 0));
+            const totalAmt = items.reduce((s, it) => s + Math.round(Math.abs(Number(it.amount) || 0)), 0);
+            return {
+                ...first,
+                amount: totalAmt,
+                note: `${first.note || 'Giao dịch'} (Gom ${items.length} khoản × ${unitAmt.toLocaleString()} ¥)`.trim(),
+                _itemIndex: idxOrArr[0],
+                _groupItems: items,
+                _groupCount: items.length,
+                _unitAmount: unitAmt
+            };
         }
+        const item = list[idxOrArr];
+        if (item) item._itemIndex = idxOrArr;
+        return item || null;
     }
-    function openResolvePurchaseModalByIndex(idx) {
-        const item = (window.rec_currentMissingAppItems || [])[idx];
-        if (item) {
-            item._itemIndex = idx;
-            openResolvePurchaseModal(item);
-        }
+
+    function openResolveFamilyModalByIndex(idxOrArr) {
+        const item = _buildResolveMissingBankItem(idxOrArr);
+        if (item) openResolveFamilyModal(item);
     }
-    function openResolveDebtModalByIndex(idx) {
-        const item = (window.rec_currentMissingAppItems || [])[idx];
-        if (item) {
-            item._itemIndex = idx;
-            openResolveDebtModal(item);
-        }
+    function openResolvePurchaseModalByIndex(idxOrArr) {
+        const item = _buildResolveMissingBankItem(idxOrArr);
+        if (item) openResolvePurchaseModal(item);
+    }
+    function openResolveDebtModalByIndex(idxOrArr) {
+        const item = _buildResolveMissingBankItem(idxOrArr);
+        if (item) openResolveDebtModal(item);
     }
     function openResolveFamilyModalByQueueIndex(idx) {
         const item = (window.rec_currentTempQueueItems || [])[idx];
@@ -15005,12 +15024,9 @@ Ví dụ:
             openResolveDebtModal(item);
         }
     }
-    function openResolveTransferModalByIndex(idx) {
-        const item = (window.rec_currentMissingAppItems || [])[idx];
-        if (item) {
-            item._itemIndex = idx;
-            openResolveTransferModal(item);
-        }
+    function openResolveTransferModalByIndex(idxOrArr) {
+        const item = _buildResolveMissingBankItem(idxOrArr);
+        if (item) openResolveTransferModal(item);
     }
     function openResolveTransferModalByQueueIndex(idx) {
         const item = (window.rec_currentTempQueueItems || [])[idx];
@@ -15025,55 +15041,68 @@ Ví dụ:
         if (!item) return;
 
         const res = window.rec_lastResult;
+        const isGroup = Array.isArray(item._groupItems) && item._groupItems.length > 1;
         if (res) {
             if (!Array.isArray(res.missingInApp)) res.missingInApp = [];
             if (!Array.isArray(res.matched)) res.matched = [];
 
-            // 1. Tìm vị trí của dòng sao kê này trong missingInApp
-            let matchIdx = -1;
-            if (item.sig) {
-                matchIdx = res.missingInApp.findIndex(m => m.sig === item.sig);
-            }
-            if (matchIdx === -1 && item.tempId) {
-                matchIdx = res.missingInApp.findIndex(m => m.tempId === item.tempId);
-            }
-            if (matchIdx === -1 && item._itemIndex !== undefined && item._itemIndex < res.missingInApp.length) {
-                const cand = res.missingInApp[item._itemIndex];
-                if (cand && Number(cand.amount) === Number(item.amount) && cand.type === item.type) {
-                    matchIdx = item._itemIndex;
+            const removedBanks = [];
+            if (isGroup) {
+                const grpSet = new Set(item._groupItems);
+                res.missingInApp = res.missingInApp.filter(m => {
+                    if (grpSet.has(m)) {
+                        removedBanks.push(m);
+                        return false;
+                    }
+                    return true;
+                });
+                if (removedBanks.length === 0) removedBanks.push(...item._groupItems);
+            } else {
+                // 1. Tìm vị trí của dòng sao kê này trong missingInApp
+                let matchIdx = -1;
+                if (item.sig) {
+                    matchIdx = res.missingInApp.findIndex(m => m.sig === item.sig);
+                }
+                if (matchIdx === -1 && item.tempId) {
+                    matchIdx = res.missingInApp.findIndex(m => m.tempId === item.tempId);
+                }
+                if (matchIdx === -1 && item._itemIndex !== undefined && item._itemIndex < res.missingInApp.length) {
+                    const cand = res.missingInApp[item._itemIndex];
+                    if (cand && Number(cand.amount) === Number(item.amount) && cand.type === item.type) {
+                        matchIdx = item._itemIndex;
+                    }
+                }
+                if (matchIdx === -1) {
+                    matchIdx = res.missingInApp.findIndex(m =>
+                        m.date === item.date && Number(m.amount) === Number(item.amount) && m.type === item.type
+                    );
+                }
+                if (matchIdx >= 0) {
+                    removedBanks.push(res.missingInApp.splice(matchIdx, 1)[0]);
+                } else {
+                    removedBanks.push(item);
                 }
             }
-            if (matchIdx === -1) {
-                matchIdx = res.missingInApp.findIndex(m =>
-                    m.date === item.date && Number(m.amount) === Number(item.amount) && m.type === item.type
-                );
-            }
 
-            // 2. XÓA HOÀN TOÀN KHỎI DANH SÁCH CHƯA KHỚP (TỰ ĐỘNG BIẾN MẤT!)
-            let removedBank = null;
-            if (matchIdx >= 0) {
-                removedBank = res.missingInApp.splice(matchIdx, 1)[0];
-            } else {
-                removedBank = item;
-            }
+            const primaryBank = isGroup ? item : removedBanks[0];
 
             // 3. ĐƯA VÀO DANH SÁCH ĐÃ KHỚP (res.matched)
             const appTxId = (savedItem && (savedItem.id || savedItem.orderCode || savedItem.code)) || ('APP_' + Date.now());
-            const appTxDate = (savedItem && (savedItem.date || savedItem.ngay || savedItem.orderDate)) || removedBank.date;
-            const appTxAmt = Math.abs(Number((savedItem && (savedItem.amount || savedItem.total || savedItem.totalAmount)) || removedBank.amount || 0));
-            const appTxType = removedBank.type || (savedItem && String(savedItem.type).toUpperCase() === 'THU' ? '+' : '-');
-            const appTxNote = (savedItem && (savedItem.content || savedItem.desc || savedItem.note || savedItem.tenSp)) || removedBank.note || '';
+            const appTxDate = (savedItem && (savedItem.date || savedItem.ngay || savedItem.orderDate)) || primaryBank.date;
+            const appTxAmt = Math.abs(Number((savedItem && (savedItem.amount || savedItem.total || savedItem.totalAmount)) || primaryBank.amount || 0));
+            const appTxType = primaryBank.type || (savedItem && String(savedItem.type).toUpperCase() === 'THU' ? '+' : '-');
+            const appTxNote = (savedItem && (savedItem.content || savedItem.desc || savedItem.note || savedItem.tenSp)) || primaryBank.note || '';
 
             res.matched.unshift({
                 matchType: 'MANUAL_RESOLVED',
                 status: 'MATCHED',
                 bank: {
-                    date: removedBank.date,
-                    ymd: removedBank.ymd,
-                    amount: removedBank.amount,
-                    type: removedBank.type,
-                    note: removedBank.note,
-                    sig: removedBank.sig || `${removedBank.ymd}|${removedBank.amount}|${removedBank.type}|${removedBank.note || ''}`
+                    date: primaryBank.date,
+                    ymd: primaryBank.ymd,
+                    amount: primaryBank.amount,
+                    type: primaryBank.type,
+                    note: primaryBank.note,
+                    sig: primaryBank.sig || `${primaryBank.ymd}|${primaryBank.amount}|${primaryBank.type}|${primaryBank.note || ''}`
                 },
                 app: {
                     id: appTxId,
@@ -15101,20 +15130,22 @@ Ví dụ:
             }
 
             // 5. CẬP NHẬT TRẠNG THÁI VÀO DATABASE NẾU CÓ TEMP ID
-            const tid = (removedBank && (removedBank.tempId || removedBank.id)) || (item && (item.tempId || item.id));
-            if (tid && typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.resolveTempTransaction === 'function') {
-                google.script.run.resolveTempTransaction({
-                    tempId: tid,
-                    action: 'MARK_DONE',
-                    targetModule: targetModule || 'Family',
-                    targetId: appTxId
-                });
-            }
+            removedBanks.forEach(rb => {
+                const tid = rb && (rb.tempId || rb.id);
+                if (tid && typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.resolveTempTransaction === 'function') {
+                    google.script.run.resolveTempTransaction({
+                        tempId: tid,
+                        action: 'MARK_DONE',
+                        targetModule: targetModule || 'Family',
+                        targetId: appTxId
+                    });
+                }
+            });
 
             // 6. RENDER LẠI GIAO DIỆN NGAY LẬP TỨC (DÒNG SẼ TỰ ĐỘNG BIẾN MẤT!)
             renderReconciliationResults(res);
             if (typeof fetchTempQueueData === 'function') fetchTempQueueData();
-            showToast("✨ Đã tạo giao dịch & tự động đưa vào danh sách [Đã khớp]!");
+            showToast(isGroup ? `✨ Đã tạo giao dịch gom ${removedBanks.length} khoản & đưa vào [Đã khớp]!` : "✨ Đã tạo giao dịch & tự động đưa vào danh sách [Đã khớp]!");
         } else {
             const tid = item && (item.tempId || item.id);
             if (tid && typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.resolveTempTransaction === 'function') {
@@ -15133,11 +15164,19 @@ Ví dụ:
     }
     window.notifyReconcileItemResolved = notifyReconcileItemResolved;
 
-    function quickIgnoreMissingInAppItem(idx) {
+    function quickIgnoreMissingInAppItem(idxOrArr) {
         const list = (window.rec_lastResult && window.rec_lastResult.missingInApp) || window.rec_currentMissingAppItems || [];
-        const item = list[idx];
+        if (Array.isArray(idxOrArr)) {
+            const sorted = [...idxOrArr].sort((a, b) => b - a);
+            sorted.forEach(i => {
+                const item = list[i];
+                if (item) quickIgnoreTempItem(item.tempId || item.id || item.sig || ('ITEM_' + i), i);
+            });
+            return;
+        }
+        const item = list[idxOrArr];
         if (!item) return;
-        quickIgnoreTempItem(item.tempId || item.id || item.sig || ('ITEM_' + idx), idx);
+        quickIgnoreTempItem(item.tempId || item.id || item.sig || ('ITEM_' + idxOrArr), idxOrArr);
     }
     window.quickIgnoreMissingInAppItem = quickIgnoreMissingInAppItem;
 
@@ -18036,6 +18075,23 @@ Ví dụ:
                             </button>
                             <button onclick="toggleRecBankGroup('${safeKey}')" class="ml-auto px-2 py-1 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[10px] rounded-lg border border-slate-200 transition cursor-pointer">
                                 ▼ Tách xem (${count})
+                            </button>
+                        </div>
+                        <div class="grid grid-cols-5 gap-1 pt-1">
+                            <button onclick="openResolveFamilyModalByIndex(${idxArrStr})" class="w-full py-1 px-0.5 bg-white hover:bg-emerald-50 text-emerald-700 font-bold text-[9.5px] text-center rounded-lg border border-emerald-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap">
+                                Thu Chi
+                            </button>
+                            <button onclick="openResolveTransferModalByIndex(${idxArrStr})" class="w-full py-1 px-0.5 bg-white hover:bg-indigo-50 text-indigo-700 font-bold text-[9.5px] text-center rounded-lg border border-indigo-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap" title="Chuyển tiền nội bộ giữa các ví / Rút tiền mặt ATM">
+                                Chuyển Ví
+                            </button>
+                            <button onclick="openResolvePurchaseModalByIndex(${idxArrStr})" class="w-full py-1 px-0.5 bg-white hover:bg-blue-50 text-blue-700 font-bold text-[9.5px] text-center rounded-lg border border-blue-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap">
+                                Kinh Doanh
+                            </button>
+                            <button onclick="openResolveDebtModalByIndex(${idxArrStr})" class="w-full py-1 px-0.5 bg-white hover:bg-purple-50 text-purple-700 font-bold text-[9.5px] text-center rounded-lg border border-purple-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap">
+                                Công Nợ
+                            </button>
+                            <button onclick="quickIgnoreMissingInAppItem(${idxArrStr})" class="w-full py-1 px-0.5 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[9.5px] text-center rounded-lg border border-slate-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap">
+                                Bỏ qua
                             </button>
                         </div>
                     </div>`;
