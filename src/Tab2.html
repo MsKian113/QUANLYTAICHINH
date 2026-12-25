@@ -2849,15 +2849,24 @@
                   if (typeof reloadTab1Data === 'function') {
                       reloadTab1Data();
                   }
-                  if (typeof window.t1_syncEditedTxInReconcile === 'function') {
-                      window.t1_syncEditedTxInReconcile({
-                          id: targetId,
-                          amount: data.sotien,
-                          date: data.ngay,
-                          note: data.noidung || data.ghichu,
-                          walletId: data.walletId || data.wallet_id || '',
-                          walletName: data.nguontien || data.wallet_name || ''
-                      });
+                  const recPatch = {
+                      id: targetId,
+                      amount: data.sotien,
+                      date: data.ngay,
+                      type: data.loai,
+                      note: data.noidung || data.ghichu,
+                      walletId: data.walletId || data.wallet_id || '',
+                      walletName: data.nguontien || data.wallet_name || ''
+                  };
+                  if (typeof window.appInvalidateAllCachesAfterEdit === 'function') {
+                      window.appInvalidateAllCachesAfterEdit({ reconcilePatch: recPatch });
+                  } else if (typeof window.t1_syncEditedTxInReconcile === 'function') {
+                      window.t1_syncEditedTxInReconcile(recPatch);
+                  }
+                  if (typeof reloadTab2Data === 'function') {
+                      try { reloadTab2Data(); } catch (_) {}
+                  } else if (typeof loadTab2Data === 'function') {
+                      try { loadTab2Data(true); } catch (_) {}
                   }
               } else {
                   // Rollback nếu server trả lỗi

@@ -2364,6 +2364,19 @@
                       if (res.updatedWallets && typeof mergeUpdatedWallets === 'function') {
                           mergeUpdatedWallets(res.updatedWallets);
                       }
+                      if (typeof window.appInvalidateAllCachesAfterEdit === 'function') {
+                          window.appInvalidateAllCachesAfterEdit({
+                              reconcilePatch: payload && payload.id ? {
+                                  id: payload.id,
+                                  amount: payload.soTien,
+                                  date: payload.ngay,
+                                  type: payload.loai === 'THU' ? 'CHI' : 'THU',
+                                  note: payload.noiDung || payload.tenDoiTac || '',
+                                  walletId: payload.walletId || '',
+                                  walletName: payload.nguonTien || ''
+                              } : null
+                          });
+                      }
                       if (res.dataVersion && window.APP_CLIENT_VERSION !== undefined) {
                           window.APP_CLIENT_VERSION = Number(res.dataVersion);
                       }

@@ -4430,7 +4430,11 @@
           restoreBtn();
           if (res && res.success) {
               showToast(res.message || "✅ Đã lưu thay đổi toàn bộ đơn hàng!");
-              if (window.t1_statementCache) window.t1_statementCache = {};
+              if (typeof window.appInvalidateAllCachesAfterEdit === 'function') {
+                  window.appInvalidateAllCachesAfterEdit();
+              } else if (window.t1_statementCache) {
+                  window.t1_statementCache = {};
+              }
               if (res.updatedWallets && typeof mergeUpdatedWallets === 'function') {
                   mergeUpdatedWallets(res.updatedWallets);
               }
@@ -4439,14 +4443,17 @@
               if (typeof reloadTab1Data === 'function') reloadTab1Data();
               if (typeof window.t1_syncEditedTxInReconcile === 'function' && Array.isArray(changedItems)) {
                   changedItems.forEach(ci => {
-                      const tot = Math.round(Number(ci.sl || 1) * Number(ci.gia || 0));
+                      const qVal = Number(ci.qty ?? ci.sl ?? 1);
+                      const pVal = Number(ci.price ?? ci.gia ?? 0);
+                      const tot = Math.round(qVal * pVal);
+                      const spNameVal = ci.tenSP || ci.tensp || '';
                       window.t1_syncEditedTxInReconcile({
                           id: ci.id,
                           amount: tot > 0 ? tot : undefined,
-                          date: ci.ngaymua || '',
-                          note: ci.tensp ? `[Mua hàng] - ${ci.tensp}` : undefined,
-                          walletId: ci.walletId || '',
-                          walletName: ci.nguontien || ''
+                          date: ci.ngayMua || ci.ngaymua || ci.date || '',
+                          note: spNameVal ? `[Mua hàng] - ${spNameVal}` : undefined,
+                          walletId: ci.walletId || ci.wallet_id || '',
+                          walletName: ci.nguonTien || ci.nguontien || ''
                       });
                   });
               }
@@ -4563,6 +4570,19 @@
               restoreBtn();
               if (res && res.success) {
                   showToast(res.message || "✅ Đã lưu thay đổi chi tiết đơn hàng!");
+                  if (typeof window.appInvalidateAllCachesAfterEdit === 'function') {
+                      const totSingle = Math.round(Number(newQty || 1) * Number(newPrice || 0));
+                      window.appInvalidateAllCachesAfterEdit({
+                          reconcilePatch: {
+                              id: itemId,
+                              amount: totSingle > 0 ? totSingle : undefined,
+                              date: newNgayMua || '',
+                              note: newTenSP ? `[Mua hàng] - ${newTenSP}` : undefined,
+                              walletId: newWalletId || '',
+                              walletName: newNguonTien || ''
+                          }
+                      });
+                  }
                   if (res.freshData) applyTab3Data(res.freshData);
                   else reloadTab3Data(true);
                   if (typeof reloadTab1Data === 'function') reloadTab1Data();

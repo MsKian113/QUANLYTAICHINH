@@ -8954,37 +8954,109 @@ Ví dụ:
             closeModal('modal-edit-statement-tx');
             closeModal('modal-statement-credit');
             closeModal('modal-statement-debit');
+            closeModal('modal-manual-combine');
+            closeModal('modal-reconcile');
         };
 
-        if (mod === 'Purchase' || /^PO-/i.test(firstId)) {
+        const openPurchaseTarget = (orderId) => {
+            const targetPoId = String(orderId || firstId).trim();
             closeAllStModals();
             if (typeof switchAppTab === 'function') switchAppTab('tab3');
-            if (typeof openProductDetailModal === 'function') {
-                setTimeout(() => openProductDetailModal('', null, firstId), 60);
+            const hasInCache = () => {
+                const inv = (window.lastTab3Res && Array.isArray(window.lastTab3Res.inventory)) ? window.lastTab3Res.inventory : [];
+                return inv.some(it => {
+                    const iid = String(it.id || '').trim();
+                    return iid === targetPoId || iid.startsWith(targetPoId + '-') || targetPoId.startsWith(iid + '-');
+                });
+            };
+            const tryOpen = (attempt) => {
+                if (hasInCache() || (window.lastTab3Res && Array.isArray(window.lastTab3Res.inventory) && attempt >= 4)) {
+                    if (typeof openProductDetailModal === 'function') openProductDetailModal('', null, targetPoId);
+                    return;
+                }
+                if (attempt === 0 && !window.lastTab3Res && typeof reloadTab3Data === 'function') {
+                    try { reloadTab3Data(false); } catch (_) {}
+                }
+                if (attempt < 20) {
+                    setTimeout(() => tryOpen(attempt + 1), 250);
+                } else if (typeof openProductDetailModal === 'function') {
+                    openProductDetailModal('', null, targetPoId);
+                }
+            };
+            setTimeout(() => tryOpen(0), 80);
+        };
+
+        const openSalesTarget = (orderId) => {
+            const targetSoId = String(orderId || firstId).trim();
+            closeAllStModals();
+            if (typeof switchAppTab === 'function') switchAppTab('tab3');
+            const findSale = () => {
+                const sales = (window.lastTab3Res && Array.isArray(window.lastTab3Res.sales)) ? window.lastTab3Res.sales : [];
+                return sales.find(s => {
+                    const sId = String(s.id || '').trim();
+                    return sId === targetSoId || sId.startsWith(targetSoId + '-') || targetSoId.startsWith(sId + '-');
+                }) || null;
+            };
+            const tryOpen = (attempt) => {
+                const matched = findSale();
+                if (matched) {
+                    if (typeof openSalesDetailModal === 'function') openSalesDetailModal(matched);
+                    return;
+                }
+                if (attempt === 0 && !window.lastTab3Res && typeof reloadTab3Data === 'function') {
+                    try { reloadTab3Data(false); } catch (_) {}
+                }
+                if (attempt < 20 && !window.lastTab3Res) {
+                    setTimeout(() => tryOpen(attempt + 1), 250);
+                } else {
+                    showToast('⚠️ Không tìm thấy chi tiết đơn bán #' + targetSoId, true);
+                }
+            };
+            setTimeout(() => tryOpen(0), 80);
+        };
+
+        const openDebtTarget = (debtId) => {
+            const targetDebtId = String(debtId || firstId).trim();
+            closeAllStModals();
+            if (typeof switchAppTab === 'function') switchAppTab('tab4');
+            const hasDebt = () => {
+                const list = (window.TAB4_ALL_DEBTS && window.TAB4_ALL_DEBTS.length > 0) ? window.TAB4_ALL_DEBTS : (window.TAB4_DEBTS || []);
+                return list.some(d => String(d.id) === targetDebtId);
+            };
+            const tryOpen = (attempt) => {
+                if (hasDebt()) {
+                    if (typeof openEditDebtModal === 'function') openEditDebtModal(targetDebtId, false);
+                    return;
+                }
+                const listLoaded = Array.isArray(window.TAB4_ALL_DEBTS) && window.TAB4_ALL_DEBTS.length > 0;
+                if (attempt === 0 && !listLoaded && typeof reloadTab4Data === 'function') {
+                    try { reloadTab4Data(); } catch (_) {}
+                }
+                if (attempt < 20 && !listLoaded) {
+                    setTimeout(() => tryOpen(attempt + 1), 250);
+                } else if (typeof openEditDebtModal === 'function') {
+                    openEditDebtModal(targetDebtId, false);
+                }
+            };
+            setTimeout(() => tryOpen(0), 80);
+        };
+
+        if (mod === 'MixedPayment' || /^PG-/i.test(firstId)) {
+            if (typeof openMixedPaymentDetailModal === 'function') {
+                openMixedPaymentDetailModal(firstId, meta);
             }
+            return;
+        }
+        if (mod === 'Purchase' || /^PO-/i.test(firstId)) {
+            openPurchaseTarget(firstId);
             return;
         }
         if (mod === 'Sales' || /^SO-/i.test(firstId)) {
-            const sales = (window.lastTab3Res && Array.isArray(window.lastTab3Res.sales)) ? window.lastTab3Res.sales : [];
-            const matched = sales.find(s => {
-                const sId = String(s.id || '').trim();
-                return sId === firstId || sId.startsWith(firstId + '-') || firstId.startsWith(sId + '-');
-            });
-            closeAllStModals();
-            if (typeof switchAppTab === 'function') switchAppTab('tab3');
-            if (matched && typeof openSalesDetailModal === 'function') {
-                setTimeout(() => openSalesDetailModal(matched), 60);
-            } else {
-                showToast('⚠️ Không tìm thấy chi tiết đơn bán #' + firstId, true);
-            }
+            openSalesTarget(firstId);
             return;
         }
         if (mod === 'Debt' || /^DEBT-/i.test(firstId)) {
-            closeAllStModals();
-            if (typeof switchAppTab === 'function') switchAppTab('tab4');
-            if (typeof openEditDebtModal === 'function') {
-                setTimeout(() => openEditDebtModal(firstId, false), 60);
-            }
+            openDebtTarget(firstId);
             return;
         }
         if (mod === 'TripSplit') {
@@ -9009,11 +9081,12 @@ Ví dụ:
                 if (mEl && txM && mEl.value !== txM) mEl.value = txM;
                 if (yEl && txY && yEl.value !== txY) yEl.value = txY;
             }
-            if (window.rawTab2Transactions && Array.isArray(window.rawTab2Transactions) && foundTx) {
-                const exists = window.rawTab2Transactions.some(t => String(t.rowId || t.id || t.row || '') === String(foundTx.rowId || foundTx.id || firstId));
-                if (!exists) {
-                    window.rawTab2Transactions.push(foundTx);
-                }
+            if (!Array.isArray(window.rawTab2Transactions)) window.rawTab2Transactions = [];
+            if (foundTx) {
+                const fId = String(foundTx.rowId || foundTx.id || firstId);
+                const existIdx = window.rawTab2Transactions.findIndex(t => String(t.rowId || t.id || t.row || '') === fId);
+                if (existIdx >= 0) window.rawTab2Transactions[existIdx] = Object.assign({}, window.rawTab2Transactions[existIdx], foundTx);
+                else window.rawTab2Transactions.push(foundTx);
             }
             if (typeof openEditTx === 'function') {
                 setTimeout(() => openEditTx(
@@ -9040,8 +9113,32 @@ Ví dụ:
             return;
         }
 
-        // Nếu không có trong tháng hiện tại của Tab 2 (VD giao dịch tháng trước), gọi API tải trực tiếp từ DB
+        // Nếu không có trong tháng hiện tại của Tab 2 (VD giao dịch tháng trước hoặc LED-...), gọi API tải trực tiếp từ DB
         showToast('⏳ Đang tải chi tiết giao dịch...');
+        const handleLookupResult = (res) => {
+            if (res && res.success && res.tx) {
+                closeAllStModals();
+                if (typeof switchAppTab === 'function') switchAppTab('tab2');
+                openFoundFamilyTx(res.tx);
+            } else if (res && res.success && res.targetModule === 'MixedPayment') {
+                if (typeof openMixedPaymentDetailModal === 'function') openMixedPaymentDetailModal(res.orderId, meta);
+            } else if (res && res.success && res.targetModule === 'Purchase') {
+                openPurchaseTarget(res.orderId);
+            } else if (res && res.success && res.targetModule === 'Sales') {
+                openSalesTarget(res.orderId);
+            } else if (res && res.success && res.targetModule === 'Debt') {
+                openDebtTarget(res.orderId);
+            } else if (res && res.isLedgerOnly) {
+                if (typeof openEditStatementTxModal === 'function') {
+                    openEditStatementTxModal(meta.id, meta.date || '', meta.note || '', meta.amount || 0, meta.statementDate || '', meta);
+                } else {
+                    showToast('ℹ️ ' + res.message);
+                }
+            } else {
+                showToast('⚠️ ' + (res && res.message ? res.message : ('Không tìm thấy giao dịch #' + firstId)), true);
+            }
+        };
+
         const token = localStorage.getItem('FIN_SESSION_TOKEN') || window.CURRENT_SESSION_TOKEN || '';
         fetch('/api/gas', {
             method: 'POST',
@@ -9052,54 +9149,10 @@ Ví dụ:
             body: JSON.stringify({ action: 'getFamilyTransactionById', args: [firstId] })
         })
         .then(r => r.json())
-        .then(res => {
-            if (res && res.success && res.tx) {
-                closeAllStModals();
-                if (typeof switchAppTab === 'function') switchAppTab('tab2');
-                openFoundFamilyTx(res.tx);
-            } else if (res && res.success && res.targetModule === 'Purchase') {
-                closeAllStModals();
-                if (typeof switchAppTab === 'function') switchAppTab('tab3');
-                if (typeof openProductDetailModal === 'function') {
-                    setTimeout(() => openProductDetailModal('', null, res.orderId), 60);
-                }
-            } else if (res && res.success && res.targetModule === 'Sales') {
-                closeAllStModals();
-                if (typeof switchAppTab === 'function') switchAppTab('tab3');
-                showToast('Đang mở đơn bán #' + res.orderId);
-            } else if (res && res.success && res.targetModule === 'Debt') {
-                closeAllStModals();
-                if (typeof switchAppTab === 'function') switchAppTab('tab4');
-                if (typeof openEditDebtModal === 'function') {
-                    setTimeout(() => openEditDebtModal(res.orderId, false), 60);
-                }
-            } else if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getFamilyTransactionById === 'function') {
-                google.script.run.withSuccessHandler(function(gRes) {
-                    if (gRes && gRes.success && gRes.tx) {
-                        closeAllStModals();
-                        if (typeof switchAppTab === 'function') switchAppTab('tab2');
-                        openFoundFamilyTx(gRes.tx);
-                    } else {
-                        showToast('⚠️ ' + (gRes && gRes.message ? gRes.message : ('Không tìm thấy giao dịch #' + firstId)), true);
-                    }
-                }).withFailureHandler(function() {
-                    showToast('⚠️ Không tìm thấy giao dịch #' + firstId, true);
-                }).getFamilyTransactionById(firstId);
-            } else {
-                showToast('⚠️ ' + (res && res.message ? res.message : ('Không tìm thấy giao dịch #' + firstId)), true);
-            }
-        })
+        .then(handleLookupResult)
         .catch(() => {
             if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getFamilyTransactionById === 'function') {
-                google.script.run.withSuccessHandler(function(gRes) {
-                    if (gRes && gRes.success && gRes.tx) {
-                        closeAllStModals();
-                        if (typeof switchAppTab === 'function') switchAppTab('tab2');
-                        openFoundFamilyTx(gRes.tx);
-                    } else {
-                        showToast('⚠️ ' + (gRes && gRes.message ? gRes.message : ('Không tìm thấy giao dịch #' + firstId)), true);
-                    }
-                }).withFailureHandler(function() {
+                google.script.run.withSuccessHandler(handleLookupResult).withFailureHandler(function() {
                     showToast('⚠️ Không tìm thấy giao dịch #' + firstId, true);
                 }).getFamilyTransactionById(firstId);
             } else {
@@ -9251,6 +9304,16 @@ Ví dụ:
                         t1_activeWalletForStatement.current_balance = matchedW.current_balance;
                     }
                 }
+            }
+            if (typeof window.appInvalidateAllCachesAfterEdit === 'function') {
+                window.appInvalidateAllCachesAfterEdit({
+                    reconcilePatch: {
+                        id: id,
+                        amount: amount,
+                        date: date,
+                        note: note
+                    }
+                });
             }
         };
 
@@ -15883,10 +15946,9 @@ Ví dụ:
             module: item.module,
             amount: item.amount,
             date: item.date,
-            note: item.note
+            note: item.note,
+            statementDate: item.statementDate || ''
         };
-        closeModal('modal-manual-combine');
-        closeModal('modal-reconcile');
         t1_openStatementSourceDetail();
     }
     window.t1_openReconcileSourceDetail = t1_openReconcileSourceDetail;
@@ -15912,6 +15974,13 @@ Ví dụ:
             (!newWId && recWName && newWName && newWName !== recWName)
         ));
 
+        let normalizedSign = '';
+        if (patch.type !== undefined && patch.type !== null && String(patch.type).trim() !== '') {
+            const tUp = String(patch.type).trim().toUpperCase();
+            if (tUp === '+' || tUp === 'THU' || tUp === 'IN' || tUp === 'DECREASE') normalizedSign = '+';
+            else if (tUp === '-' || tUp === 'CHI' || tUp === 'OUT' || tUp === 'INCREASE') normalizedSign = '-';
+        }
+
         let changed = false;
         if (Array.isArray(res.missingInBank)) {
             if (patch.deleted || movedToOtherWallet) {
@@ -15928,6 +15997,10 @@ Ví dụ:
                     if (patch.date) {
                         a.date = (typeof formatStatementDate === 'function') ? formatStatementDate(patch.date) : patch.date;
                         if (typeof normalizeDateToYMD === 'function') a.ymd = normalizeDateToYMD(patch.date);
+                        changed = true;
+                    }
+                    if (normalizedSign) {
+                        a.type = normalizedSign;
                         changed = true;
                     }
                     if (patch.note !== undefined && patch.note !== null && String(patch.note).trim() !== '') {
@@ -15951,6 +16024,10 @@ Ví dụ:
                 }
                 if (patch.date) {
                     m.app.date = (typeof formatStatementDate === 'function') ? formatStatementDate(patch.date) : patch.date;
+                    changed = true;
+                }
+                if (normalizedSign) {
+                    m.app.type = normalizedSign;
                     changed = true;
                 }
                 if (patch.note !== undefined && patch.note !== null && String(patch.note).trim() !== '') {

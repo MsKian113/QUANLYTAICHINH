@@ -6550,7 +6550,58 @@
     if (typeof t1_invalidateFamilyCalendarCache === 'function') {
       try { t1_invalidateFamilyCalendarCache(true); } catch (_) {}
     }
+    if (typeof window.appInvalidateAllCachesAfterEdit === 'function') {
+      window.appInvalidateAllCachesAfterEdit({ skipOpenStatementRefresh: true });
+    }
   }
+
+  function appInvalidateAllCachesAfterEdit(opts) {
+    const o = opts || {};
+    window.t1_statementCache = {};
+    window.t1_statementServerLoaded = {};
+    try {
+      Object.keys(localStorage).forEach(k => {
+        if (k.startsWith('T1_STMT_V35_') || k.startsWith('T2_CACHE_DATA') || k.startsWith('T3_CACHE_') || k.startsWith('T4_CACHE_')) {
+          localStorage.removeItem(k);
+        }
+      });
+      Object.keys(sessionStorage).forEach(k => {
+        if (k.startsWith('T1_STMT_V35_')) sessionStorage.removeItem(k);
+      });
+    } catch (_) {}
+
+    window._TAB_RENDER_DIRTY = window._TAB_RENDER_DIRTY || {};
+    window._TAB_RENDER_DIRTY.tab1 = true;
+    window._TAB_RENDER_DIRTY.tab2 = true;
+    window._TAB_RENDER_DIRTY.tab3 = true;
+    window._TAB_RENDER_DIRTY.tab4 = true;
+    if (window._TAB_LAST_SYNC_AT) {
+      window._TAB_LAST_SYNC_AT.tab1 = 0;
+      window._TAB_LAST_SYNC_AT.tab2 = 0;
+      window._TAB_LAST_SYNC_AT.tab3 = 0;
+      window._TAB_LAST_SYNC_AT.tab4 = 0;
+    }
+    if (typeof t1_invalidateFamilyCalendarCache === 'function') {
+      try { t1_invalidateFamilyCalendarCache(true); } catch (_) {}
+    }
+
+    if (!o.skipOpenStatementRefresh && typeof t1_activeWalletForStatement !== 'undefined' && t1_activeWalletForStatement) {
+      const aw = t1_activeWalletForStatement;
+      const isDebOpen = document.getElementById('modal-statement-debit')?.classList.contains('active');
+      const isCrOpen = document.getElementById('modal-statement-credit')?.classList.contains('active');
+      if (isDebOpen || isCrOpen) {
+        const listEl = document.getElementById(isCrOpen ? 'credit-statement-list' : 'debit-statement-list');
+        if (typeof fetchStatementHistory === 'function') {
+          fetchStatementHistory(aw.name, listEl, isCrOpen ? 'CREDIT' : 'DEBIT', true, true);
+        }
+      }
+    }
+
+    if (o.reconcilePatch && typeof window.t1_syncEditedTxInReconcile === 'function') {
+      window.t1_syncEditedTxInReconcile(o.reconcilePatch);
+    }
+  }
+  window.appInvalidateAllCachesAfterEdit = appInvalidateAllCachesAfterEdit;
 
   window.mp_clearInput = function(id) {
     const el = document.getElementById(id);

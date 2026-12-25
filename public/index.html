@@ -11517,37 +11517,109 @@ Ví dụ:
             closeModal('modal-edit-statement-tx');
             closeModal('modal-statement-credit');
             closeModal('modal-statement-debit');
+            closeModal('modal-manual-combine');
+            closeModal('modal-reconcile');
         };
 
-        if (mod === 'Purchase' || /^PO-/i.test(firstId)) {
+        const openPurchaseTarget = (orderId) => {
+            const targetPoId = String(orderId || firstId).trim();
             closeAllStModals();
             if (typeof switchAppTab === 'function') switchAppTab('tab3');
-            if (typeof openProductDetailModal === 'function') {
-                setTimeout(() => openProductDetailModal('', null, firstId), 60);
+            const hasInCache = () => {
+                const inv = (window.lastTab3Res && Array.isArray(window.lastTab3Res.inventory)) ? window.lastTab3Res.inventory : [];
+                return inv.some(it => {
+                    const iid = String(it.id || '').trim();
+                    return iid === targetPoId || iid.startsWith(targetPoId + '-') || targetPoId.startsWith(iid + '-');
+                });
+            };
+            const tryOpen = (attempt) => {
+                if (hasInCache() || (window.lastTab3Res && Array.isArray(window.lastTab3Res.inventory) && attempt >= 4)) {
+                    if (typeof openProductDetailModal === 'function') openProductDetailModal('', null, targetPoId);
+                    return;
+                }
+                if (attempt === 0 && !window.lastTab3Res && typeof reloadTab3Data === 'function') {
+                    try { reloadTab3Data(false); } catch (_) {}
+                }
+                if (attempt < 20) {
+                    setTimeout(() => tryOpen(attempt + 1), 250);
+                } else if (typeof openProductDetailModal === 'function') {
+                    openProductDetailModal('', null, targetPoId);
+                }
+            };
+            setTimeout(() => tryOpen(0), 80);
+        };
+
+        const openSalesTarget = (orderId) => {
+            const targetSoId = String(orderId || firstId).trim();
+            closeAllStModals();
+            if (typeof switchAppTab === 'function') switchAppTab('tab3');
+            const findSale = () => {
+                const sales = (window.lastTab3Res && Array.isArray(window.lastTab3Res.sales)) ? window.lastTab3Res.sales : [];
+                return sales.find(s => {
+                    const sId = String(s.id || '').trim();
+                    return sId === targetSoId || sId.startsWith(targetSoId + '-') || targetSoId.startsWith(sId + '-');
+                }) || null;
+            };
+            const tryOpen = (attempt) => {
+                const matched = findSale();
+                if (matched) {
+                    if (typeof openSalesDetailModal === 'function') openSalesDetailModal(matched);
+                    return;
+                }
+                if (attempt === 0 && !window.lastTab3Res && typeof reloadTab3Data === 'function') {
+                    try { reloadTab3Data(false); } catch (_) {}
+                }
+                if (attempt < 20 && !window.lastTab3Res) {
+                    setTimeout(() => tryOpen(attempt + 1), 250);
+                } else {
+                    showToast('⚠️ Không tìm thấy chi tiết đơn bán #' + targetSoId, true);
+                }
+            };
+            setTimeout(() => tryOpen(0), 80);
+        };
+
+        const openDebtTarget = (debtId) => {
+            const targetDebtId = String(debtId || firstId).trim();
+            closeAllStModals();
+            if (typeof switchAppTab === 'function') switchAppTab('tab4');
+            const hasDebt = () => {
+                const list = (window.TAB4_ALL_DEBTS && window.TAB4_ALL_DEBTS.length > 0) ? window.TAB4_ALL_DEBTS : (window.TAB4_DEBTS || []);
+                return list.some(d => String(d.id) === targetDebtId);
+            };
+            const tryOpen = (attempt) => {
+                if (hasDebt()) {
+                    if (typeof openEditDebtModal === 'function') openEditDebtModal(targetDebtId, false);
+                    return;
+                }
+                const listLoaded = Array.isArray(window.TAB4_ALL_DEBTS) && window.TAB4_ALL_DEBTS.length > 0;
+                if (attempt === 0 && !listLoaded && typeof reloadTab4Data === 'function') {
+                    try { reloadTab4Data(); } catch (_) {}
+                }
+                if (attempt < 20 && !listLoaded) {
+                    setTimeout(() => tryOpen(attempt + 1), 250);
+                } else if (typeof openEditDebtModal === 'function') {
+                    openEditDebtModal(targetDebtId, false);
+                }
+            };
+            setTimeout(() => tryOpen(0), 80);
+        };
+
+        if (mod === 'MixedPayment' || /^PG-/i.test(firstId)) {
+            if (typeof openMixedPaymentDetailModal === 'function') {
+                openMixedPaymentDetailModal(firstId, meta);
             }
+            return;
+        }
+        if (mod === 'Purchase' || /^PO-/i.test(firstId)) {
+            openPurchaseTarget(firstId);
             return;
         }
         if (mod === 'Sales' || /^SO-/i.test(firstId)) {
-            const sales = (window.lastTab3Res && Array.isArray(window.lastTab3Res.sales)) ? window.lastTab3Res.sales : [];
-            const matched = sales.find(s => {
-                const sId = String(s.id || '').trim();
-                return sId === firstId || sId.startsWith(firstId + '-') || firstId.startsWith(sId + '-');
-            });
-            closeAllStModals();
-            if (typeof switchAppTab === 'function') switchAppTab('tab3');
-            if (matched && typeof openSalesDetailModal === 'function') {
-                setTimeout(() => openSalesDetailModal(matched), 60);
-            } else {
-                showToast('⚠️ Không tìm thấy chi tiết đơn bán #' + firstId, true);
-            }
+            openSalesTarget(firstId);
             return;
         }
         if (mod === 'Debt' || /^DEBT-/i.test(firstId)) {
-            closeAllStModals();
-            if (typeof switchAppTab === 'function') switchAppTab('tab4');
-            if (typeof openEditDebtModal === 'function') {
-                setTimeout(() => openEditDebtModal(firstId, false), 60);
-            }
+            openDebtTarget(firstId);
             return;
         }
         if (mod === 'TripSplit') {
@@ -11572,11 +11644,12 @@ Ví dụ:
                 if (mEl && txM && mEl.value !== txM) mEl.value = txM;
                 if (yEl && txY && yEl.value !== txY) yEl.value = txY;
             }
-            if (window.rawTab2Transactions && Array.isArray(window.rawTab2Transactions) && foundTx) {
-                const exists = window.rawTab2Transactions.some(t => String(t.rowId || t.id || t.row || '') === String(foundTx.rowId || foundTx.id || firstId));
-                if (!exists) {
-                    window.rawTab2Transactions.push(foundTx);
-                }
+            if (!Array.isArray(window.rawTab2Transactions)) window.rawTab2Transactions = [];
+            if (foundTx) {
+                const fId = String(foundTx.rowId || foundTx.id || firstId);
+                const existIdx = window.rawTab2Transactions.findIndex(t => String(t.rowId || t.id || t.row || '') === fId);
+                if (existIdx >= 0) window.rawTab2Transactions[existIdx] = Object.assign({}, window.rawTab2Transactions[existIdx], foundTx);
+                else window.rawTab2Transactions.push(foundTx);
             }
             if (typeof openEditTx === 'function') {
                 setTimeout(() => openEditTx(
@@ -11603,8 +11676,32 @@ Ví dụ:
             return;
         }
 
-        // Nếu không có trong tháng hiện tại của Tab 2 (VD giao dịch tháng trước), gọi API tải trực tiếp từ DB
+        // Nếu không có trong tháng hiện tại của Tab 2 (VD giao dịch tháng trước hoặc LED-...), gọi API tải trực tiếp từ DB
         showToast('⏳ Đang tải chi tiết giao dịch...');
+        const handleLookupResult = (res) => {
+            if (res && res.success && res.tx) {
+                closeAllStModals();
+                if (typeof switchAppTab === 'function') switchAppTab('tab2');
+                openFoundFamilyTx(res.tx);
+            } else if (res && res.success && res.targetModule === 'MixedPayment') {
+                if (typeof openMixedPaymentDetailModal === 'function') openMixedPaymentDetailModal(res.orderId, meta);
+            } else if (res && res.success && res.targetModule === 'Purchase') {
+                openPurchaseTarget(res.orderId);
+            } else if (res && res.success && res.targetModule === 'Sales') {
+                openSalesTarget(res.orderId);
+            } else if (res && res.success && res.targetModule === 'Debt') {
+                openDebtTarget(res.orderId);
+            } else if (res && res.isLedgerOnly) {
+                if (typeof openEditStatementTxModal === 'function') {
+                    openEditStatementTxModal(meta.id, meta.date || '', meta.note || '', meta.amount || 0, meta.statementDate || '', meta);
+                } else {
+                    showToast('ℹ️ ' + res.message);
+                }
+            } else {
+                showToast('⚠️ ' + (res && res.message ? res.message : ('Không tìm thấy giao dịch #' + firstId)), true);
+            }
+        };
+
         const token = localStorage.getItem('FIN_SESSION_TOKEN') || window.CURRENT_SESSION_TOKEN || '';
         fetch('/api/gas', {
             method: 'POST',
@@ -11615,54 +11712,10 @@ Ví dụ:
             body: JSON.stringify({ action: 'getFamilyTransactionById', args: [firstId] })
         })
         .then(r => r.json())
-        .then(res => {
-            if (res && res.success && res.tx) {
-                closeAllStModals();
-                if (typeof switchAppTab === 'function') switchAppTab('tab2');
-                openFoundFamilyTx(res.tx);
-            } else if (res && res.success && res.targetModule === 'Purchase') {
-                closeAllStModals();
-                if (typeof switchAppTab === 'function') switchAppTab('tab3');
-                if (typeof openProductDetailModal === 'function') {
-                    setTimeout(() => openProductDetailModal('', null, res.orderId), 60);
-                }
-            } else if (res && res.success && res.targetModule === 'Sales') {
-                closeAllStModals();
-                if (typeof switchAppTab === 'function') switchAppTab('tab3');
-                showToast('Đang mở đơn bán #' + res.orderId);
-            } else if (res && res.success && res.targetModule === 'Debt') {
-                closeAllStModals();
-                if (typeof switchAppTab === 'function') switchAppTab('tab4');
-                if (typeof openEditDebtModal === 'function') {
-                    setTimeout(() => openEditDebtModal(res.orderId, false), 60);
-                }
-            } else if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getFamilyTransactionById === 'function') {
-                google.script.run.withSuccessHandler(function(gRes) {
-                    if (gRes && gRes.success && gRes.tx) {
-                        closeAllStModals();
-                        if (typeof switchAppTab === 'function') switchAppTab('tab2');
-                        openFoundFamilyTx(gRes.tx);
-                    } else {
-                        showToast('⚠️ ' + (gRes && gRes.message ? gRes.message : ('Không tìm thấy giao dịch #' + firstId)), true);
-                    }
-                }).withFailureHandler(function() {
-                    showToast('⚠️ Không tìm thấy giao dịch #' + firstId, true);
-                }).getFamilyTransactionById(firstId);
-            } else {
-                showToast('⚠️ ' + (res && res.message ? res.message : ('Không tìm thấy giao dịch #' + firstId)), true);
-            }
-        })
+        .then(handleLookupResult)
         .catch(() => {
             if (typeof google !== 'undefined' && google.script && google.script.run && typeof google.script.run.getFamilyTransactionById === 'function') {
-                google.script.run.withSuccessHandler(function(gRes) {
-                    if (gRes && gRes.success && gRes.tx) {
-                        closeAllStModals();
-                        if (typeof switchAppTab === 'function') switchAppTab('tab2');
-                        openFoundFamilyTx(gRes.tx);
-                    } else {
-                        showToast('⚠️ ' + (gRes && gRes.message ? gRes.message : ('Không tìm thấy giao dịch #' + firstId)), true);
-                    }
-                }).withFailureHandler(function() {
+                google.script.run.withSuccessHandler(handleLookupResult).withFailureHandler(function() {
                     showToast('⚠️ Không tìm thấy giao dịch #' + firstId, true);
                 }).getFamilyTransactionById(firstId);
             } else {
@@ -11814,6 +11867,16 @@ Ví dụ:
                         t1_activeWalletForStatement.current_balance = matchedW.current_balance;
                     }
                 }
+            }
+            if (typeof window.appInvalidateAllCachesAfterEdit === 'function') {
+                window.appInvalidateAllCachesAfterEdit({
+                    reconcilePatch: {
+                        id: id,
+                        amount: amount,
+                        date: date,
+                        note: note
+                    }
+                });
             }
         };
 
@@ -18446,10 +18509,9 @@ Ví dụ:
             module: item.module,
             amount: item.amount,
             date: item.date,
-            note: item.note
+            note: item.note,
+            statementDate: item.statementDate || ''
         };
-        closeModal('modal-manual-combine');
-        closeModal('modal-reconcile');
         t1_openStatementSourceDetail();
     }
     window.t1_openReconcileSourceDetail = t1_openReconcileSourceDetail;
@@ -18475,6 +18537,13 @@ Ví dụ:
             (!newWId && recWName && newWName && newWName !== recWName)
         ));
 
+        let normalizedSign = '';
+        if (patch.type !== undefined && patch.type !== null && String(patch.type).trim() !== '') {
+            const tUp = String(patch.type).trim().toUpperCase();
+            if (tUp === '+' || tUp === 'THU' || tUp === 'IN' || tUp === 'DECREASE') normalizedSign = '+';
+            else if (tUp === '-' || tUp === 'CHI' || tUp === 'OUT' || tUp === 'INCREASE') normalizedSign = '-';
+        }
+
         let changed = false;
         if (Array.isArray(res.missingInBank)) {
             if (patch.deleted || movedToOtherWallet) {
@@ -18491,6 +18560,10 @@ Ví dụ:
                     if (patch.date) {
                         a.date = (typeof formatStatementDate === 'function') ? formatStatementDate(patch.date) : patch.date;
                         if (typeof normalizeDateToYMD === 'function') a.ymd = normalizeDateToYMD(patch.date);
+                        changed = true;
+                    }
+                    if (normalizedSign) {
+                        a.type = normalizedSign;
                         changed = true;
                     }
                     if (patch.note !== undefined && patch.note !== null && String(patch.note).trim() !== '') {
@@ -18514,6 +18587,10 @@ Ví dụ:
                 }
                 if (patch.date) {
                     m.app.date = (typeof formatStatementDate === 'function') ? formatStatementDate(patch.date) : patch.date;
+                    changed = true;
+                }
+                if (normalizedSign) {
+                    m.app.type = normalizedSign;
                     changed = true;
                 }
                 if (patch.note !== undefined && patch.note !== null && String(patch.note).trim() !== '') {
@@ -24783,15 +24860,24 @@ Ví dụ:
                   if (typeof reloadTab1Data === 'function') {
                       reloadTab1Data();
                   }
-                  if (typeof window.t1_syncEditedTxInReconcile === 'function') {
-                      window.t1_syncEditedTxInReconcile({
-                          id: targetId,
-                          amount: data.sotien,
-                          date: data.ngay,
-                          note: data.noidung || data.ghichu,
-                          walletId: data.walletId || data.wallet_id || '',
-                          walletName: data.nguontien || data.wallet_name || ''
-                      });
+                  const recPatch = {
+                      id: targetId,
+                      amount: data.sotien,
+                      date: data.ngay,
+                      type: data.loai,
+                      note: data.noidung || data.ghichu,
+                      walletId: data.walletId || data.wallet_id || '',
+                      walletName: data.nguontien || data.wallet_name || ''
+                  };
+                  if (typeof window.appInvalidateAllCachesAfterEdit === 'function') {
+                      window.appInvalidateAllCachesAfterEdit({ reconcilePatch: recPatch });
+                  } else if (typeof window.t1_syncEditedTxInReconcile === 'function') {
+                      window.t1_syncEditedTxInReconcile(recPatch);
+                  }
+                  if (typeof reloadTab2Data === 'function') {
+                      try { reloadTab2Data(); } catch (_) {}
+                  } else if (typeof loadTab2Data === 'function') {
+                      try { loadTab2Data(true); } catch (_) {}
                   }
               } else {
                   // Rollback nếu server trả lỗi
@@ -33091,7 +33177,11 @@ Ví dụ:
           restoreBtn();
           if (res && res.success) {
               showToast(res.message || "✅ Đã lưu thay đổi toàn bộ đơn hàng!");
-              if (window.t1_statementCache) window.t1_statementCache = {};
+              if (typeof window.appInvalidateAllCachesAfterEdit === 'function') {
+                  window.appInvalidateAllCachesAfterEdit();
+              } else if (window.t1_statementCache) {
+                  window.t1_statementCache = {};
+              }
               if (res.updatedWallets && typeof mergeUpdatedWallets === 'function') {
                   mergeUpdatedWallets(res.updatedWallets);
               }
@@ -33100,14 +33190,17 @@ Ví dụ:
               if (typeof reloadTab1Data === 'function') reloadTab1Data();
               if (typeof window.t1_syncEditedTxInReconcile === 'function' && Array.isArray(changedItems)) {
                   changedItems.forEach(ci => {
-                      const tot = Math.round(Number(ci.sl || 1) * Number(ci.gia || 0));
+                      const qVal = Number(ci.qty ?? ci.sl ?? 1);
+                      const pVal = Number(ci.price ?? ci.gia ?? 0);
+                      const tot = Math.round(qVal * pVal);
+                      const spNameVal = ci.tenSP || ci.tensp || '';
                       window.t1_syncEditedTxInReconcile({
                           id: ci.id,
                           amount: tot > 0 ? tot : undefined,
-                          date: ci.ngaymua || '',
-                          note: ci.tensp ? `[Mua hàng] - ${ci.tensp}` : undefined,
-                          walletId: ci.walletId || '',
-                          walletName: ci.nguontien || ''
+                          date: ci.ngayMua || ci.ngaymua || ci.date || '',
+                          note: spNameVal ? `[Mua hàng] - ${spNameVal}` : undefined,
+                          walletId: ci.walletId || ci.wallet_id || '',
+                          walletName: ci.nguonTien || ci.nguontien || ''
                       });
                   });
               }
@@ -33224,6 +33317,19 @@ Ví dụ:
               restoreBtn();
               if (res && res.success) {
                   showToast(res.message || "✅ Đã lưu thay đổi chi tiết đơn hàng!");
+                  if (typeof window.appInvalidateAllCachesAfterEdit === 'function') {
+                      const totSingle = Math.round(Number(newQty || 1) * Number(newPrice || 0));
+                      window.appInvalidateAllCachesAfterEdit({
+                          reconcilePatch: {
+                              id: itemId,
+                              amount: totSingle > 0 ? totSingle : undefined,
+                              date: newNgayMua || '',
+                              note: newTenSP ? `[Mua hàng] - ${newTenSP}` : undefined,
+                              walletId: newWalletId || '',
+                              walletName: newNguonTien || ''
+                          }
+                      });
+                  }
                   if (res.freshData) applyTab3Data(res.freshData);
                   else reloadTab3Data(true);
                   if (typeof reloadTab1Data === 'function') reloadTab1Data();
@@ -37983,6 +38089,19 @@ function doConfirmBatchPreOrdersPayment(itemIds, btnElem, customDate) {
                       if (typeof reloadTab1Data === 'function') reloadTab1Data();
                       if (res.updatedWallets && typeof mergeUpdatedWallets === 'function') {
                           mergeUpdatedWallets(res.updatedWallets);
+                      }
+                      if (typeof window.appInvalidateAllCachesAfterEdit === 'function') {
+                          window.appInvalidateAllCachesAfterEdit({
+                              reconcilePatch: payload && payload.id ? {
+                                  id: payload.id,
+                                  amount: payload.soTien,
+                                  date: payload.ngay,
+                                  type: payload.loai === 'THU' ? 'CHI' : 'THU',
+                                  note: payload.noiDung || payload.tenDoiTac || '',
+                                  walletId: payload.walletId || '',
+                                  walletName: payload.nguonTien || ''
+                              } : null
+                          });
                       }
                       if (res.dataVersion && window.APP_CLIENT_VERSION !== undefined) {
                           window.APP_CLIENT_VERSION = Number(res.dataVersion);
@@ -52609,7 +52728,58 @@ function renderDebtReportTableWithFilters() {
     if (typeof t1_invalidateFamilyCalendarCache === 'function') {
       try { t1_invalidateFamilyCalendarCache(true); } catch (_) {}
     }
+    if (typeof window.appInvalidateAllCachesAfterEdit === 'function') {
+      window.appInvalidateAllCachesAfterEdit({ skipOpenStatementRefresh: true });
+    }
   }
+
+  function appInvalidateAllCachesAfterEdit(opts) {
+    const o = opts || {};
+    window.t1_statementCache = {};
+    window.t1_statementServerLoaded = {};
+    try {
+      Object.keys(localStorage).forEach(k => {
+        if (k.startsWith('T1_STMT_V35_') || k.startsWith('T2_CACHE_DATA') || k.startsWith('T3_CACHE_') || k.startsWith('T4_CACHE_')) {
+          localStorage.removeItem(k);
+        }
+      });
+      Object.keys(sessionStorage).forEach(k => {
+        if (k.startsWith('T1_STMT_V35_')) sessionStorage.removeItem(k);
+      });
+    } catch (_) {}
+
+    window._TAB_RENDER_DIRTY = window._TAB_RENDER_DIRTY || {};
+    window._TAB_RENDER_DIRTY.tab1 = true;
+    window._TAB_RENDER_DIRTY.tab2 = true;
+    window._TAB_RENDER_DIRTY.tab3 = true;
+    window._TAB_RENDER_DIRTY.tab4 = true;
+    if (window._TAB_LAST_SYNC_AT) {
+      window._TAB_LAST_SYNC_AT.tab1 = 0;
+      window._TAB_LAST_SYNC_AT.tab2 = 0;
+      window._TAB_LAST_SYNC_AT.tab3 = 0;
+      window._TAB_LAST_SYNC_AT.tab4 = 0;
+    }
+    if (typeof t1_invalidateFamilyCalendarCache === 'function') {
+      try { t1_invalidateFamilyCalendarCache(true); } catch (_) {}
+    }
+
+    if (!o.skipOpenStatementRefresh && typeof t1_activeWalletForStatement !== 'undefined' && t1_activeWalletForStatement) {
+      const aw = t1_activeWalletForStatement;
+      const isDebOpen = document.getElementById('modal-statement-debit')?.classList.contains('active');
+      const isCrOpen = document.getElementById('modal-statement-credit')?.classList.contains('active');
+      if (isDebOpen || isCrOpen) {
+        const listEl = document.getElementById(isCrOpen ? 'credit-statement-list' : 'debit-statement-list');
+        if (typeof fetchStatementHistory === 'function') {
+          fetchStatementHistory(aw.name, listEl, isCrOpen ? 'CREDIT' : 'DEBIT', true, true);
+        }
+      }
+    }
+
+    if (o.reconcilePatch && typeof window.t1_syncEditedTxInReconcile === 'function') {
+      window.t1_syncEditedTxInReconcile(o.reconcilePatch);
+    }
+  }
+  window.appInvalidateAllCachesAfterEdit = appInvalidateAllCachesAfterEdit;
 
   window.mp_clearInput = function(id) {
     const el = document.getElementById(id);

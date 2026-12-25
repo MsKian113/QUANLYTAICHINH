@@ -11783,49 +11783,98 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         let targetId = String((args && args[0]) || '').trim();
         if (!targetId) return res.status(200).json({ success: false, message: 'Mã giao dịch không hợp lệ' });
 
-        // Nếu targetId là ID sổ cái (LED-...), tìm order_id gốc trong wallet_ledger
+        let ledMeta = null;
+        // Nếu targetId là ID sổ cái (LED-...), tìm order_id & source_module gốc trong wallet_ledger
         if (targetId.startsWith('LED-')) {
-          const ledRows = await sql`SELECT order_id FROM wallet_ledger WHERE id = ${targetId} LIMIT 1`.catch(() => []);
-          if (ledRows && ledRows.length > 0 && ledRows[0].order_id) {
-            targetId = String(ledRows[0].order_id).trim();
+          const ledRows = await sql`
+            SELECT order_id, source_module, event_type, payment_group_id
+            FROM wallet_ledger
+            WHERE id = ${targetId}
+            LIMIT 1
+          `.catch(() => []);
+          if (ledRows && ledRows.length > 0) {
+            ledMeta = ledRows[0];
+            if (ledMeta.payment_group_id) {
+              return res.status(200).json({ success: true, targetModule: 'MixedPayment', orderId: String(ledMeta.payment_group_id).trim() });
+            }
+            if (ledMeta.order_id) {
+              targetId = String(ledMeta.order_id).trim();
+            }
           }
         }
 
+        const firstId = targetId.split(/[,;\s]+/)[0].trim();
+        const modHint = String(ledMeta?.source_module || '').trim();
+        const evHint = String(ledMeta?.event_type || '').toUpperCase();
+
+        if (/^PG-/i.test(firstId) || modHint === 'MixedPayment') {
+          return res.status(200).json({ success: true, targetModule: 'MixedPayment', orderId: firstId });
+        }
+        if (/^PO-/i.test(firstId) || modHint === 'Purchase') {
+          return res.status(200).json({ success: true, targetModule: 'Purchase', orderId: firstId });
+        }
+        if (/^SO-/i.test(firstId) || modHint === 'Sales') {
+          return res.status(200).json({ success: true, targetModule: 'Sales', orderId: firstId });
+        }
+        if (/^DEBT-/i.test(firstId) || modHint === 'Debt') {
+          return res.status(200).json({ success: true, targetModule: 'Debt', orderId: firstId });
+        }
+
         const [rows, cats, wals] = await Promise.all([
-          sql`SELECT id, date, type, hu_id, hu, content, amount, wallet_id, wallet_name, is_fixed, note, status, statement_date, payment_group_id FROM family_transactions WHERE id = ${targetId} LIMIT 1`,
+          sql`SELECT id, date, type, hu_id, hu, content, amount, wallet_id, wallet_name, is_fixed, note, status, statement_date, payment_group_id FROM family_transactions WHERE id = ${firstId} LIMIT 1`,
           sql`SELECT id, name, type FROM categories`,
           sql`SELECT id, name, type FROM wallets`
         ]);
-        if (!rows || rows.length === 0) {
-          return res.status(200).json({ success: false, message: 'Không tìm thấy giao dịch thu chi #' + targetId });
+        if (rows && rows.length > 0) {
+          const f = rows[0];
+          const catMap = buildCategoryByIdMap(cats || []);
+          const walMap = buildWalletByIdMap(wals || []);
+          const huId = normalizeCategoryId(f.hu_id || f.hu);
+          const huObj = huId ? catMap.get(huId) : null;
+          const wId = String(f.wallet_id || '').trim();
+          const wNameRaw = String(f.wallet_name || '').trim();
+          const wObj = (wId && walMap.get(wId)) || (wNameRaw && walMap.get(wNameRaw)) || null;
+          return res.status(200).json({
+            success: true,
+            tx: {
+              rowId: f.id,
+              id: f.id,
+              ngay: f.date || '',
+              loai: String(f.type || '').toUpperCase() === 'THU' ? 'THU' : 'CHI',
+              hu: huObj ? huObj.name : (f.hu || ''),
+              noidung: f.content || '',
+              ghichu: f.note || '',
+              note: f.note || '',
+              sotien: Number(f.amount || 0),
+              nguon: wObj ? wObj.name : wNameRaw,
+              walletId: wObj ? String(wObj.id) : wId,
+              isFixed: Boolean(f.is_fixed),
+              isTemplate: false,
+              isPreOrder: String(f.status || '').toUpperCase().includes('PRE'),
+              statementDate: f.statement_date || '',
+              paymentGroupId: String(f.payment_group_id || '').trim()
+            }
+          });
         }
-        const f = rows[0];
-        const catMap = buildCategoryByIdMap(cats || []);
-        const walMap = buildWalletByIdMap(wals || []);
-        const huId = normalizeCategoryId(f.hu_id || f.hu);
-        const huObj = huId ? catMap.get(huId) : null;
-        const wId = String(f.wallet_id || '').trim();
-        const wNameRaw = String(f.wallet_name || '').trim();
-        const wObj = (wId && walMap.get(wId)) || (wNameRaw && walMap.get(wNameRaw)) || null;
-        return res.status(200).json({
-          success: true,
-          tx: {
-            rowId: f.id,
-            id: f.id,
-            ngay: f.date || '',
-            loai: String(f.type || '').toUpperCase() === 'THU' ? 'THU' : 'CHI',
-            hu: huObj ? huObj.name : (f.hu || ''),
-            noidung: f.content || '',
-            sotien: Number(f.amount || 0),
-            nguon: wObj ? wObj.name : wNameRaw,
-            walletId: wObj ? String(wObj.id) : wId,
-            isFixed: Boolean(f.is_fixed),
-            isTemplate: false,
-            isPreOrder: String(f.status || '').toUpperCase().includes('PRE'),
-            statementDate: f.statement_date || '',
-            paymentGroupId: String(f.payment_group_id || '').trim()
-          }
-        });
+
+        // Fallback dò trong business_orders / sales_orders / debts nếu mã không có prefix chuẩn
+        const [boHit, soHit, debtHit] = await Promise.all([
+          sql`SELECT id FROM business_orders WHERE (id = ${firstId} OR id LIKE ${firstId + '-%'}) AND is_deleted = false LIMIT 1`.catch(() => []),
+          sql`SELECT id FROM sales_orders WHERE (id = ${firstId} OR id LIKE ${firstId + '-%'}) AND is_deleted = false LIMIT 1`.catch(() => []),
+          sql`SELECT id FROM debts WHERE id = ${firstId} LIMIT 1`.catch(() => [])
+        ]);
+        if (boHit.length > 0) return res.status(200).json({ success: true, targetModule: 'Purchase', orderId: String(boHit[0].id) });
+        if (soHit.length > 0) return res.status(200).json({ success: true, targetModule: 'Sales', orderId: String(soHit[0].id) });
+        if (debtHit.length > 0) return res.status(200).json({ success: true, targetModule: 'Debt', orderId: String(debtHit[0].id) });
+
+        if (ledMeta && ['TRANSFER', 'CARD_SETTLE', 'BALANCE_ADJUSTMENT', 'SYSTEM'].includes(evHint)) {
+          return res.status(200).json({
+            success: false,
+            isLedgerOnly: true,
+            message: 'Giao dịch chuyển ví / tất toán / điều chỉnh số dư — chỉnh sửa trực tiếp tại Sổ Cái.'
+          });
+        }
+        return res.status(200).json({ success: false, message: 'Không tìm thấy giao dịch gốc #' + firstId });
       }
 
       // 11B. CẬP NHẬT GIAO DỊCH THU CHI / SỔ CÁI / SAO KÊ CHI TIẾT (Tab 2 & Tab 1)
