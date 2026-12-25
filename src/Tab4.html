@@ -1699,12 +1699,10 @@
       const query = t4_normSearchText(queryRaw);
       const cards = document.querySelectorAll('#debt-all-cards .debt-card');
       cards.forEach(card => {
-          const text = t4_normSearchText(card.innerText || card.textContent || '');
-          if (!query || text.includes(query)) {
-              card.style.display = 'block';
-          } else {
-              card.style.display = 'none';
-          }
+          const rawText = card.innerText || card.textContent || '';
+          const matched = !queryRaw.trim()
+              || (typeof window.appFuzzyMatch === 'function' ? window.appFuzzyMatch(rawText, queryRaw) : t4_normSearchText(rawText).includes(query));
+          card.style.display = matched ? 'block' : 'none';
       });
       updatePartnerSummaryBanner(queryRaw);
   }
@@ -1717,12 +1715,10 @@
       const query = t4_normSearchText(rawQ);
       const cards = document.querySelectorAll('#debt-done-cards .debt-card');
       cards.forEach(card => {
-          const text = t4_normSearchText(card.innerText || card.textContent || '');
-          if (!query || text.includes(query)) {
-              card.style.display = 'block';
-          } else {
-              card.style.display = 'none';
-          }
+          const rawText = card.innerText || card.textContent || '';
+          const matched = !rawQ.trim()
+              || (typeof window.appFuzzyMatch === 'function' ? window.appFuzzyMatch(rawText, rawQ) : t4_normSearchText(rawText).includes(query));
+          card.style.display = matched ? 'block' : 'none';
       });
 
       const doneBanner = document.getElementById('partner-done-summary-banner');

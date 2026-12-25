@@ -2144,6 +2144,60 @@
 
     // Tự động thêm dấu phẩy (,) phân cách hàng nghìn cho tất cả ô nhập số tiền dạng text
     // Giữ nguyên biểu thức toán học (+, -, *, /, (, ), k, m, .) để không ảnh hưởng tính toán nhanh
+    window.appNormSearchStr = function(str) {
+      return String(str || '')
+        .normalize('NFKC')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[đĐ]/g, 'd')
+        .toLowerCase();
+    };
+
+    window.appFuzzyMatch = function(haystack, query) {
+      const qRaw = String(query || '').trim();
+      if (!qRaw) return true;
+      const hNorm = window.appNormSearchStr(haystack);
+      const qNorm = window.appNormSearchStr(qRaw).trim();
+      if (!qNorm) return true;
+      if (hNorm.includes(qNorm)) return true;
+
+      // So khớp dạng rút gọn bỏ dấu câu / dấu phẩy / khoảng trắng (VD: 4800 <-> 4,800, eb06 <-> EB 06, chaca <-> Chả cá)
+      const hCompact = hNorm.replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]/g, '');
+      const qCompact = qNorm.replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]/g, '');
+      if (qCompact && hCompact.includes(qCompact)) return true;
+
+      // Tách từng từ trong ô tìm kiếm: mỗi từ khớp chuỗi con HOẶC gần giống (lệch tối đa 1 ký tự với từ >= 4 ký tự)
+      const tokens = qNorm.split(/[\s,.\-_/()[\]]+/).filter(Boolean);
+      if (tokens.length === 0) return true;
+      const words = hNorm.split(/[\s,.\-_/()[\]:;¥￥]+/).filter(Boolean);
+
+      const editDistLeq1 = (a, b) => {
+        if (Math.abs(a.length - b.length) > 1) return false;
+        let i = 0, j = 0, diffs = 0;
+        while (i < a.length && j < b.length) {
+          if (a[i] === b[j]) { i++; j++; }
+          else {
+            if (++diffs > 1) return false;
+            if (a.length > b.length) i++;
+            else if (b.length > a.length) j++;
+            else { i++; j++; }
+          }
+        }
+        if (i < a.length || j < b.length) diffs++;
+        return diffs <= 1;
+      };
+
+      return tokens.every(tok => {
+        if (hNorm.includes(tok)) return true;
+        const tokCompact = tok.replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]/g, '');
+        if (tokCompact && hCompact.includes(tokCompact)) return true;
+        if (tok.length >= 4) {
+          return words.some(w => (w.length >= 3 && editDistLeq1(tok, w)) || (w.length > tok.length && editDistLeq1(tok, w.slice(0, tok.length))));
+        }
+        return false;
+      });
+    };
+
     (function initGlobalMoneyCommaFormatter() {
         if (window._globalMoneyCommaFormatterReady) return;
         window._globalMoneyCommaFormatterReady = true;

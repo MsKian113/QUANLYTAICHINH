@@ -8408,15 +8408,12 @@ Ví dụ:
 
         const matchesQuery = (item) => {
             if (!query) return true;
-            const noteText = String(item.note || item.rawNote || '').toLowerCase();
-            const modText = String(item.module || '').toLowerCase();
-            const amtText = String(item.amount || '');
-            const dateText = String(item.date || '').toLowerCase();
-            const groupMatch = Array.isArray(item.groupItems) && item.groupItems.some(g =>
-                String(g.title || '').toLowerCase().includes(query) ||
-                String(g.categoryName || '').toLowerCase().includes(query)
-            );
-            return noteText.includes(query) || modText.includes(query) || amtText.includes(query) || dateText.includes(query) || groupMatch;
+            const groupText = Array.isArray(item.groupItems)
+                ? item.groupItems.map(g => `${g.title || ''} ${g.categoryName || ''}`).join(' ')
+                : '';
+            const hay = `${item.note || item.rawNote || ''} ${item.module || ''} ${item.amount || ''} ${Number(item.amount || 0).toLocaleString()} ${item.date || ''} ${groupText}`;
+            if (typeof window.appFuzzyMatch === 'function') return window.appFuzzyMatch(hay, query);
+            return hay.toLowerCase().includes(query);
         };
 
         const filtered = fullList.filter(item => {
@@ -15999,15 +15996,11 @@ Ví dụ:
 
     function _mcMatchesQuery(q, dateVal, noteVal, amtVal, extraVal) {
         if (!q) return true;
-        const qNorm = q.toLowerCase();
-        const qDigits = qNorm.replace(/[,.\s¥￥]/g, '');
-        const dStr = `${fmtVnDate(dateVal)} ${String(dateVal || '')}`.toLowerCase();
-        const nStr = `${String(noteVal || '')} ${String(extraVal || '')}`.toLowerCase();
         const aRaw = String(Math.round(Math.abs(Number(amtVal) || 0)));
-        const aFmt = Number(Math.abs(Number(amtVal) || 0)).toLocaleString().toLowerCase();
-        if (dStr.includes(qNorm) || nStr.includes(qNorm) || aRaw.includes(qNorm) || aFmt.includes(qNorm)) return true;
-        if (qDigits && /^\d+$/.test(qDigits) && aRaw.includes(qDigits)) return true;
-        return false;
+        const aFmt = Number(Math.abs(Number(amtVal) || 0)).toLocaleString();
+        const hay = `${fmtVnDate(dateVal)} ${String(dateVal || '')} ${String(noteVal || '')} ${String(extraVal || '')} ${aRaw} ${aFmt}`;
+        if (typeof window.appFuzzyMatch === 'function') return window.appFuzzyMatch(hay, q);
+        return hay.toLowerCase().includes(String(q).toLowerCase());
     }
 
     function renderCombineAppList(appMissing) {
@@ -16027,27 +16020,22 @@ Ví dụ:
             return;
         }
 
-        appListEl.innerHTML = sorted.map(({ a, checked }) => `
-            <label class="flex items-start gap-2 p-1.5 rounded-lg border transition cursor-pointer ${checked ? 'bg-blue-50 border-blue-400 shadow-2xs' : 'bg-white border-slate-200 hover:bg-slate-50'} text-[11px]">
-                <input type="checkbox" onchange="toggleCombineAppItem('${String(a.id).replace(/'/g, "\\'")}')" ${checked ? 'checked' : ''} class="w-4 h-4 mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-400 cursor-pointer shrink-0" />
-                <div class="flex-1 min-w-0">
-                    <div class="flex items-center justify-between gap-1">
-                        <span class="font-mono text-slate-500 font-bold">${fmtVnDate(a.date)}</span>
-                        <div class="flex items-center gap-1 shrink-0">
-                            <span class="font-mono font-black ${a.type === '+' ? 'text-emerald-600' : 'text-rose-600'}">
-                                ${a.type || '-'}${Number(a.amount).toLocaleString()} ¥
-                            </span>
-                            <button type="button" onclick="event.preventDefault(); event.stopPropagation(); t1_openReconcileSourceDetail('${String(a.id).replace(/'/g, "\\'")}')" title="Xem nguồn gốc giao dịch" class="px-1 py-0.5 text-[9px] font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded cursor-pointer">
-                                🔍
-                            </button>
-                        </div>
-                    </div>
-                    <div class="font-bold text-slate-800 truncate mt-0.5" title="${escapeHtml(a.note || a.module || '')}">
-                        ${escapeHtml(a.note || a.module || 'Khoản App')}
-                    </div>
-                </div>
-            </label>
-        `).join('');
+        appListEl.innerHTML = sorted.map(({ a, checked }) => {
+            const fullDate = fmtVnDate(a.date);
+            const shortDate = fullDate.length >= 5 ? fullDate.slice(0, 5) : fullDate;
+            return `
+            <label class="flex items-center gap-1.5 px-2 py-1 rounded-lg border transition cursor-pointer ${checked ? 'bg-blue-50 border-blue-400 shadow-2xs' : 'bg-white border-slate-200 hover:bg-slate-50'} text-[11px]">
+                <input type="checkbox" onchange="toggleCombineAppItem('${String(a.id).replace(/'/g, "\\'")}')" ${checked ? 'checked' : ''} class="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-400 cursor-pointer shrink-0" />
+                <span class="font-mono text-[10px] text-slate-500 font-bold shrink-0" title="${escapeHtml(fullDate)}">${shortDate}</span>
+                <span class="font-bold text-slate-800 truncate flex-1 min-w-0" title="${escapeHtml(a.note || a.module || '')}">${escapeHtml(a.note || a.module || 'Khoản App')}</span>
+                <span class="font-mono font-black text-[11px] shrink-0 ${a.type === '+' ? 'text-emerald-600' : 'text-rose-600'}">
+                    ${a.type || '-'}${Number(a.amount).toLocaleString()} ¥
+                </span>
+                <button type="button" onclick="event.preventDefault(); event.stopPropagation(); t1_openReconcileSourceDetail('${String(a.id).replace(/'/g, "\\'")}')" title="Xem nguồn gốc giao dịch" class="px-1 py-0.5 text-[9px] font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded cursor-pointer shrink-0">
+                    🔍
+                </button>
+            </label>`;
+        }).join('');
     }
 
     function toggleCombineAppItem(appId) {
@@ -16080,20 +16068,16 @@ Ví dụ:
         }
 
         bankListEl.innerHTML = sorted.map(({ b, idx, checked }) => {
+            const fullDate = fmtVnDate(b.date);
+            const shortDate = fullDate.length >= 5 ? fullDate.slice(0, 5) : fullDate;
             return `
-            <label class="flex items-start gap-2 p-2 rounded-xl border transition cursor-pointer ${checked ? 'bg-amber-100/70 border-amber-400 shadow-xs' : 'bg-white border-slate-200 hover:bg-slate-50'}">
-                <input type="checkbox" onchange="toggleCombineBankItem(${idx})" ${checked ? 'checked' : ''} class="w-4 h-4 mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-400 cursor-pointer shrink-0" />
-                <div class="flex-1 min-w-0">
-                    <div class="flex items-center justify-between gap-1">
-                        <span class="font-mono font-bold text-slate-600 text-[11px]">${fmtVnDate(b.date)}</span>
-                        <span class="font-mono font-black ${b.type === '+' ? 'text-emerald-600' : 'text-rose-600'} text-xs">
-                            ${b.type || '-'}${Number(b.amount).toLocaleString()} ¥
-                        </span>
-                    </div>
-                    <div class="text-[11px] font-bold text-slate-800 truncate mt-0.5" title="${escapeHtml(b.note || '')}">
-                        ${escapeHtml(b.note || 'Không có ghi chú')}
-                    </div>
-                </div>
+            <label class="flex items-center gap-1.5 px-2 py-1 rounded-lg border transition cursor-pointer ${checked ? 'bg-amber-100/70 border-amber-400 shadow-2xs' : 'bg-white border-slate-200 hover:bg-slate-50'} text-[11px]">
+                <input type="checkbox" onchange="toggleCombineBankItem(${idx})" ${checked ? 'checked' : ''} class="w-3.5 h-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-400 cursor-pointer shrink-0" />
+                <span class="font-mono font-bold text-slate-500 text-[10px] shrink-0" title="${escapeHtml(fullDate)}">${shortDate}</span>
+                <span class="font-bold text-slate-800 truncate flex-1 min-w-0" title="${escapeHtml(b.note || '')}">${escapeHtml(b.note || 'Không có ghi chú')}</span>
+                <span class="font-mono font-black text-[11px] shrink-0 ${b.type === '+' ? 'text-emerald-600' : 'text-rose-600'}">
+                    ${b.type || '-'}${Number(b.amount).toLocaleString()} ¥
+                </span>
             </label>`;
         }).join('');
     }

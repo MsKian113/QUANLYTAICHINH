@@ -18664,6 +18664,19 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         const isUnknownWalletName = (name) => /chưa rõ|chua ro|chưa xác định|chua xac dinh|tạm|tam/i.test(String(name || ''));
         const hasWalletSource = (wId, wName) => Boolean(String(wId || '').trim() || String(wName || '').trim());
 
+        const normFuzzy = (s) => String(s || '').normalize('NFKC').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
+        const fuzzyHit = (hayRaw, qRaw) => {
+          if (!qRaw) return true;
+          const hN = normFuzzy(hayRaw);
+          const qN = normFuzzy(qRaw).trim();
+          if (!qN || hN.includes(qN)) return true;
+          const hC = hN.replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]/g, '');
+          const qC = qN.replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]/g, '');
+          if (qC && hC.includes(qC)) return true;
+          const toks = qN.split(/[\s,.\-_/()[\]]+/).filter(Boolean);
+          return toks.length > 0 && toks.every(t => hN.includes(t) || hC.includes(t.replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf]/g, '')));
+        };
+
         const results = [];
         for (const o of (poRows || [])) {
           if (!hasWalletSource(o.wallet_id, o.wallet_name)) continue;
@@ -18680,9 +18693,9 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           const dateDiffDays = calcDateDiffDays(ymd);
 
           if (q) {
-            const hay = `${o.product_name || ''} ${o.note || ''} ${o.shop || ''} ${o.account || ''} ${wNameRes} ${dateFmt} ${o.date || ''} ${totalAmt} ${unitPrice}`.toLowerCase();
+            const hay = `${o.product_name || ''} ${o.note || ''} ${o.shop || ''} ${o.account || ''} ${wNameRes} ${dateFmt} ${o.date || ''} ${totalAmt} ${unitPrice}`;
             const amtMatch = qDigits && /^\d+$/.test(qDigits) && (String(totalAmt).includes(qDigits) || String(unitPrice).includes(qDigits));
-            if (!hay.includes(q) && !amtMatch) continue;
+            if (!fuzzyHit(hay, q) && !amtMatch) continue;
           }
 
           const exactMatch = targetAmt > 0 && Math.abs(totalAmt - targetAmt) <= 1;
@@ -18733,9 +18746,9 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           const exactMatch = targetAmt > 0 && Math.abs(amt - targetAmt) <= 1;
           if (!q && !exactMatch) continue;
           if (q) {
-            const hay = `${f.content || ''} ${f.note || ''} ${wNameRes} ${dateFmt} ${f.date || ''} ${amt}`.toLowerCase();
+            const hay = `${f.content || ''} ${f.note || ''} ${wNameRes} ${dateFmt} ${f.date || ''} ${amt}`;
             const amtMatch = qDigits && /^\d+$/.test(qDigits) && String(amt).includes(qDigits);
-            if (!hay.includes(q) && !amtMatch) continue;
+            if (!fuzzyHit(hay, q) && !amtMatch) continue;
           }
           results.push({
             id: String(f.id),

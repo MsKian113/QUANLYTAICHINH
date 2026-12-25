@@ -1908,11 +1908,9 @@
           }
 
           if (!q) return true;
-          const source = String(tx.nguon || tx.nguontien || '').toLowerCase();
-          const jar = String(tx.hu || '').toLowerCase();
-          const money = String(tx.sotien || '');
-          const date = String(tx.ngay || '');
-          return content.includes(q) || source.includes(q) || jar.includes(q) || note.includes(q) || money.includes(q) || date.includes(q);
+          const hay = `${tx.noidung || tx.content || ''} ${tx.nguon || tx.nguontien || ''} ${tx.hu || ''} ${tx.ghiChu || tx.ghichu || tx.note || ''} ${tx.sotien || ''} ${Number(tx.sotien || 0).toLocaleString()} ${tx.ngay || ''}`;
+          if (typeof window.appFuzzyMatch === 'function') return window.appFuzzyMatch(hay, q);
+          return hay.toLowerCase().includes(q);
       });
 
       renderFilteredTxList(filtered);
