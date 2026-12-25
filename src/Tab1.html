@@ -15452,35 +15452,37 @@ Ví dụ:
 
         let html = '';
 
-        // 1. CÁC GIAO DỊCH CHỈ CÓ TRÊN APP (HIỂN THỊ TRƯỚC THEO YÊU CẦU)
+        // 1. CÁC GIAO DỊCH CHỈ CÓ TRÊN APP (HIỂN THỊ TRƯỚC THEO YÊU CẦU - GỌN 2 DÒNG)
         if (missingInBank && missingInBank.length > 0) {
             html += `<div class="text-[10px] font-black uppercase text-orange-800 tracking-wider pt-1 flex items-center gap-1"><span>📱</span> <span>Chỉ Có Trên App - Chưa có trên Sao kê (${missingInBank.length}):</span></div>`;
             missingInBank.forEach(a => {
                 const isIncome = a.type === '+';
                 const amtClass = isIncome ? 'text-emerald-700' : 'text-rose-700';
                 const amtStr = (isIncome ? '+' : '-') + Math.abs(Number(a.amount) || 0).toLocaleString() + ' ¥';
+                const fullDate = formatStatementDate(a.date);
+                const shortDate = fullDate.length >= 5 ? fullDate.slice(0, 5) : fullDate;
+                const safeNote = escapeHtml(a.note || 'Không có ghi chú');
 
                 html += `
-                <div class="p-2.5 bg-orange-50/80 border border-orange-300 rounded-xl space-y-1.5 transition text-orange-950">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center gap-1.5">
-                            <span class="font-mono text-xs font-bold text-slate-600">${formatStatementDate(a.date)}</span>
-                            <span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-orange-200/80 text-orange-900">${a.module || 'Sổ Cái'}</span>
+                <div class="px-2 py-1.5 bg-orange-50/80 border border-orange-300 rounded-xl space-y-1 transition text-orange-950">
+                    <div class="flex items-center justify-between gap-1.5">
+                        <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                            <span class="font-mono text-[10.5px] font-bold text-slate-600 shrink-0" title="${escapeHtml(fullDate)}">${shortDate}</span>
+                            <span class="text-[9px] font-bold px-1 py-0.2 rounded bg-orange-200/80 text-orange-900 shrink-0">${a.module || 'Sổ Cái'}</span>
+                            <span class="text-[11px] font-bold truncate flex-1 min-w-0" title="${safeNote}">${safeNote}</span>
                         </div>
-                        <span class="font-mono text-xs font-black ${amtClass}">${amtStr}</span>
+                        <span class="font-mono text-[11.5px] font-black ${amtClass} shrink-0">${amtStr}</span>
                     </div>
-                    <div class="text-xs font-bold break-words">${escapeHtml(a.note || 'Không có ghi chú')}</div>
-                    
-                    <div class="flex items-center justify-between gap-1.5 pt-1.5 border-t border-orange-200/70">
-                        <div class="flex items-center gap-1.5">
-                            <button onclick="openManualCombineModal('${a.id}')" class="px-2.5 py-1 bg-white hover:bg-orange-100 text-orange-900 font-bold text-[10px] rounded-lg border border-orange-300 shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-1">
+                    <div class="flex items-center justify-between gap-1 pt-1 border-t border-orange-200/60">
+                        <div class="flex items-center gap-1">
+                            <button onclick="openManualCombineModal('${a.id}')" class="px-2 py-0.5 bg-white hover:bg-orange-100 text-orange-900 font-bold text-[9.5px] rounded-md border border-orange-300 shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-0.5">
                                 <span>🔗</span> <span>Ghép sao kê</span>
                             </button>
-                            <button onclick="t1_openReconcileSourceDetail('${a.id}')" class="px-2 py-1 bg-white hover:bg-blue-50 text-blue-700 font-bold text-[10px] rounded-lg border border-blue-300 shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-1">
+                            <button onclick="t1_openReconcileSourceDetail('${a.id}')" class="px-2 py-0.5 bg-white hover:bg-blue-50 text-blue-700 font-bold text-[9.5px] rounded-md border border-blue-300 shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-0.5">
                                 <span>🔍</span> <span>Xem gốc</span>
                             </button>
                         </div>
-                        <button onclick="skipMissingBankItem('${a.id}')" class="px-2 py-1 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[10px] rounded-lg border border-slate-200 shadow-2xs transition active:scale-95 cursor-pointer">
+                        <button onclick="skipMissingBankItem('${a.id}')" class="px-2 py-0.5 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[9.5px] rounded-md border border-slate-200 shadow-2xs transition active:scale-95 cursor-pointer">
                             Bỏ qua
                         </button>
                     </div>
@@ -15488,7 +15490,7 @@ Ví dụ:
             });
         }
 
-        // 2. CÁC GIAO DỊCH TRÊN SAO KÊ NGÂN HÀNG (GOM NHÓM CÙNG NGÀY + CÙNG SỐ TIỀN ĐỂ THAO TÁC 1 LẦN)
+        // 2. CÁC GIAO DỊCH TRÊN SAO KÊ NGÂN HÀNG (GOM NHÓM CÙNG NGÀY + CÙNG SỐ TIỀN - GỌN 2 DÒNG)
         if (missingInApp && missingInApp.length > 0) {
             window.rec_expandedBankGroups = window.rec_expandedBankGroups || new Set();
             html += `<div class="text-[10px] font-black uppercase text-blue-800 tracking-wider pt-2 flex items-center gap-1"><span>🏦</span> <span>Sao Kê Ngân Hàng - Chưa có trên App (${missingInApp.length}):</span></div>`;
@@ -15500,6 +15502,8 @@ Ví dụ:
                 const isIncome = it.type === '+';
                 const amtClass = isIncome ? 'text-emerald-700' : 'text-rose-700';
                 const amtStr = (isIncome ? '+' : '-') + Math.abs(Number(it.amount) || 0).toLocaleString() + ' ¥';
+                const fullDate = formatStatementDate(it.date);
+                const shortDate = fullDate.length >= 5 ? fullDate.slice(0, 5) : fullDate;
                 const cardColor = isProcessed 
                     ? 'bg-slate-50 border-slate-200 text-slate-500 opacity-60' 
                     : (isIgnored 
@@ -15507,38 +15511,36 @@ Ví dụ:
                         : 'bg-blue-50/80 border-blue-300 text-blue-950');
 
                 return `
-                <div id="temp-row-${it.tempId}" class="p-2.5 rounded-xl border ${cardColor} space-y-1.5 transition">
+                <div id="temp-row-${it.tempId}" class="px-2 py-1.5 rounded-xl border ${cardColor} space-y-1 transition">
                     <div class="flex items-center justify-between gap-1.5">
-                        <div class="flex items-center gap-1.5 flex-wrap">
-                            <span class="font-mono text-xs font-bold text-slate-600">${formatStatementDate(it.date)}</span>
-                            <span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-blue-100 text-blue-800">Ngân Hàng</span>
-                            ${!isProcessed && !isIgnored ? `<button onclick="openManualCombineModal(null, ${idx})" class="px-1.5 py-0.5 bg-white hover:bg-amber-50 text-amber-800 font-bold text-[9.5px] rounded-md border border-amber-300 shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-0.5" title="Ghép dòng sao kê này với 1 hoặc nhiều khoản trên App"><span>🔗</span><span>Ghép App</span></button><button onclick="openCrossWalletMatchModal(${idx})" class="px-1.5 py-0.5 bg-white hover:bg-violet-50 text-violet-800 font-bold text-[9.5px] rounded-md border border-violet-300 shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-0.5" title="Tìm đơn mua / giao dịch ở thẻ khác để chuyển hoặc tách sang thẻ này"><span>🔎</span><span>Tìm thẻ khác</span></button>` : ''}
-                            ${collapseGroupKey ? `<button onclick="toggleRecBankGroup('${collapseGroupKey.replace(/'/g, "\\'")}')" class="px-1.5 py-0.5 bg-white hover:bg-blue-100 text-blue-700 font-bold text-[9px] rounded-md border border-blue-200 cursor-pointer">▲ Gom lại</button>` : ''}
+                        <div class="flex items-center gap-1 min-w-0 flex-1">
+                            <span class="font-mono text-[10.5px] font-bold text-slate-600 shrink-0" title="${escapeHtml(fullDate)}">${shortDate}</span>
+                            <span class="text-[11px] font-bold truncate flex-1 min-w-0" title="${safeNote}">${safeNote}</span>
+                            ${!isProcessed && !isIgnored ? `<button onclick="openManualCombineModal(null, ${idx})" class="px-1.5 py-0.5 bg-white hover:bg-amber-50 text-amber-800 font-bold text-[9px] rounded border border-amber-300 transition active:scale-95 cursor-pointer shrink-0" title="Ghép dòng sao kê này với 1 hoặc nhiều khoản trên App">🔗 Ghép</button><button onclick="openCrossWalletMatchModal(${idx})" class="px-1.5 py-0.5 bg-white hover:bg-violet-50 text-violet-800 font-bold text-[9px] rounded border border-violet-300 transition active:scale-95 cursor-pointer shrink-0" title="Tìm đơn mua / giao dịch ở thẻ khác để chuyển hoặc tách sang thẻ này">🔎 Thẻ khác</button>` : ''}
+                            ${collapseGroupKey ? `<button onclick="toggleRecBankGroup('${collapseGroupKey.replace(/'/g, "\\'")}')" class="px-1.5 py-0.5 bg-white hover:bg-blue-100 text-blue-700 font-bold text-[9px] rounded border border-blue-200 cursor-pointer shrink-0">▲ Gom</button>` : ''}
                         </div>
-                        <span class="font-mono text-xs font-black ${amtClass} shrink-0">${amtStr}</span>
+                        <span class="font-mono text-[11.5px] font-black ${amtClass} shrink-0">${amtStr}</span>
                     </div>
-                    <div class="text-xs font-bold break-words">${safeNote}</div>
 
                     ${!isProcessed && !isIgnored ? `
-                    <!-- 5 NÚT CÙNG 1 DÒNG (GRID 5 CỘT), BỎ ICON KÝ HIỆU, KHÔNG BAO GIỜ BỊ RỚT DÒNG -->
-                    <div class="grid grid-cols-5 gap-1 pt-1.5 border-t border-blue-200/60">
-                        <button onclick="openResolveFamilyModalByIndex(${idx})" class="w-full py-1 px-0.5 bg-white hover:bg-emerald-50 text-emerald-700 font-bold text-[9.5px] text-center rounded-lg border border-emerald-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap">
+                    <div class="grid grid-cols-5 gap-1 pt-1 border-t border-blue-200/60">
+                        <button onclick="openResolveFamilyModalByIndex(${idx})" class="w-full py-0.5 px-0.5 bg-white hover:bg-emerald-50 text-emerald-700 font-bold text-[9.5px] text-center rounded-md border border-emerald-200 transition active:scale-95 cursor-pointer whitespace-nowrap">
                             Thu Chi
                         </button>
-                        <button onclick="openResolveTransferModalByIndex(${idx})" class="w-full py-1 px-0.5 bg-white hover:bg-indigo-50 text-indigo-700 font-bold text-[9.5px] text-center rounded-lg border border-indigo-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap" title="Chuyển tiền nội bộ giữa các ví / Rút tiền mặt ATM">
+                        <button onclick="openResolveTransferModalByIndex(${idx})" class="w-full py-0.5 px-0.5 bg-white hover:bg-indigo-50 text-indigo-700 font-bold text-[9.5px] text-center rounded-md border border-indigo-200 transition active:scale-95 cursor-pointer whitespace-nowrap" title="Chuyển tiền nội bộ giữa các ví / Rút tiền mặt ATM">
                             Chuyển Ví
                         </button>
-                        <button onclick="openResolvePurchaseModalByIndex(${idx})" class="w-full py-1 px-0.5 bg-white hover:bg-blue-50 text-blue-700 font-bold text-[9.5px] text-center rounded-lg border border-blue-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap">
+                        <button onclick="openResolvePurchaseModalByIndex(${idx})" class="w-full py-0.5 px-0.5 bg-white hover:bg-blue-50 text-blue-700 font-bold text-[9.5px] text-center rounded-md border border-blue-200 transition active:scale-95 cursor-pointer whitespace-nowrap">
                             Kinh Doanh
                         </button>
-                        <button onclick="openResolveDebtModalByIndex(${idx})" class="w-full py-1 px-0.5 bg-white hover:bg-purple-50 text-purple-700 font-bold text-[9.5px] text-center rounded-lg border border-purple-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap">
+                        <button onclick="openResolveDebtModalByIndex(${idx})" class="w-full py-0.5 px-0.5 bg-white hover:bg-purple-50 text-purple-700 font-bold text-[9.5px] text-center rounded-md border border-purple-200 transition active:scale-95 cursor-pointer whitespace-nowrap">
                             Công Nợ
                         </button>
-                        <button onclick="quickIgnoreMissingInAppItem(${idx})" class="w-full py-1 px-0.5 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[9.5px] text-center rounded-lg border border-slate-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap">
+                        <button onclick="quickIgnoreMissingInAppItem(${idx})" class="w-full py-0.5 px-0.5 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[9.5px] text-center rounded-md border border-slate-200 transition active:scale-95 cursor-pointer whitespace-nowrap">
                             Bỏ qua
                         </button>
                     </div>` : `
-                    <div class="pt-1 text-[10px] font-bold ${isProcessed ? 'text-emerald-700' : 'text-slate-500'}">
+                    <div class="pt-0.5 text-[10px] font-bold ${isProcessed ? 'text-emerald-700' : 'text-slate-500'}">
                         ${isProcessed ? '✅ Đã thêm vào Sổ cái (' + (it.targetModule || 'Sổ Cái') + ')' : '🚫 Đã bỏ qua'}
                     </div>`}
                 </div>`;
@@ -15576,43 +15578,36 @@ Ví dụ:
                     const idxArrStr = `[${grp.items.map(e => e.idx).join(',')}]`;
                     const safeKey = grp.key.replace(/'/g, "\\'");
                     const safeNote = escapeHtml(first.note || 'Không có nội dung');
+                    const fullDate = formatStatementDate(first.date);
+                    const shortDate = fullDate.length >= 5 ? fullDate.slice(0, 5) : fullDate;
 
                     html += `
-                    <div class="p-2.5 rounded-xl border-2 border-blue-400 bg-blue-50/90 text-blue-950 space-y-1.5 shadow-2xs transition">
+                    <div class="px-2 py-1.5 rounded-xl border-2 border-blue-400 bg-blue-50/90 text-blue-950 space-y-1 shadow-2xs transition">
                         <div class="flex items-center justify-between gap-1.5">
-                            <div class="flex items-center gap-1.5 flex-wrap">
-                                <span class="font-mono text-xs font-bold text-slate-700">${formatStatementDate(first.date)}</span>
-                                <span class="text-[9.5px] font-black px-1.5 py-0.5 rounded-full bg-blue-600 text-white">📦 Gom ${count} khoản</span>
-                                <span class="text-[9.5px] font-mono font-bold text-slate-600">(× ${unitAmt.toLocaleString()} ¥)</span>
+                            <div class="flex items-center gap-1 min-w-0 flex-1">
+                                <span class="font-mono text-[10.5px] font-bold text-slate-700 shrink-0" title="${escapeHtml(fullDate)}">${shortDate}</span>
+                                <span class="text-[9px] font-black px-1.5 py-0.2 rounded-full bg-blue-600 text-white shrink-0">📦 ×${count}</span>
+                                <span class="text-[11px] font-bold truncate flex-1 min-w-0" title="${safeNote} (${count} × ${unitAmt.toLocaleString()} ¥)">${safeNote}</span>
+                                <button onclick="openManualCombineModal(null, ${idxArrStr})" class="px-1.5 py-0.5 bg-white hover:bg-amber-50 text-amber-800 font-bold text-[9px] rounded border border-amber-300 transition active:scale-95 cursor-pointer shrink-0">🔗 Ghép ${count}</button>
+                                <button onclick="openCrossWalletMatchModal(${idxArrStr})" class="px-1.5 py-0.5 bg-violet-600 hover:bg-violet-700 text-white font-bold text-[9px] rounded transition active:scale-95 cursor-pointer shrink-0">🔎 Thẻ khác</button>
+                                <button onclick="toggleRecBankGroup('${safeKey}')" class="px-1.5 py-0.5 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[9px] rounded border border-slate-200 transition cursor-pointer shrink-0">▼ Tách</button>
                             </div>
-                            <span class="font-mono text-xs font-black ${amtClass} shrink-0">${isIncome ? '+' : '-'}${totalAmt.toLocaleString()} ¥</span>
+                            <span class="font-mono text-[11.5px] font-black ${amtClass} shrink-0">${isIncome ? '+' : '-'}${totalAmt.toLocaleString()} ¥</span>
                         </div>
-                        <div class="text-xs font-bold break-words">${safeNote}</div>
-                        <div class="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-blue-200/80">
-                            <button onclick="openManualCombineModal(null, ${idxArrStr})" class="px-2 py-1 bg-white hover:bg-amber-50 text-amber-800 font-bold text-[10px] rounded-lg border border-amber-300 shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-1">
-                                <span>🔗</span><span>Ghép App cả ${count}</span>
-                            </button>
-                            <button onclick="openCrossWalletMatchModal(${idxArrStr})" class="px-2 py-1 bg-violet-600 hover:bg-violet-700 text-white font-bold text-[10px] rounded-lg shadow-2xs transition active:scale-95 cursor-pointer flex items-center gap-1">
-                                <span>🔎</span><span>Tìm thẻ khác (${count} khoản)</span>
-                            </button>
-                            <button onclick="toggleRecBankGroup('${safeKey}')" class="ml-auto px-2 py-1 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[10px] rounded-lg border border-slate-200 transition cursor-pointer">
-                                ▼ Tách xem (${count})
-                            </button>
-                        </div>
-                        <div class="grid grid-cols-5 gap-1 pt-1">
-                            <button onclick="openResolveFamilyModalByIndex(${idxArrStr})" class="w-full py-1 px-0.5 bg-white hover:bg-emerald-50 text-emerald-700 font-bold text-[9.5px] text-center rounded-lg border border-emerald-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap">
+                        <div class="grid grid-cols-5 gap-1 pt-1 border-t border-blue-200/70">
+                            <button onclick="openResolveFamilyModalByIndex(${idxArrStr})" class="w-full py-0.5 px-0.5 bg-white hover:bg-emerald-50 text-emerald-700 font-bold text-[9.5px] text-center rounded-md border border-emerald-200 transition active:scale-95 cursor-pointer whitespace-nowrap">
                                 Thu Chi
                             </button>
-                            <button onclick="openResolveTransferModalByIndex(${idxArrStr})" class="w-full py-1 px-0.5 bg-white hover:bg-indigo-50 text-indigo-700 font-bold text-[9.5px] text-center rounded-lg border border-indigo-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap" title="Chuyển tiền nội bộ giữa các ví / Rút tiền mặt ATM">
+                            <button onclick="openResolveTransferModalByIndex(${idxArrStr})" class="w-full py-0.5 px-0.5 bg-white hover:bg-indigo-50 text-indigo-700 font-bold text-[9.5px] text-center rounded-md border border-indigo-200 transition active:scale-95 cursor-pointer whitespace-nowrap" title="Chuyển tiền nội bộ giữa các ví / Rút tiền mặt ATM">
                                 Chuyển Ví
                             </button>
-                            <button onclick="openResolvePurchaseModalByIndex(${idxArrStr})" class="w-full py-1 px-0.5 bg-white hover:bg-blue-50 text-blue-700 font-bold text-[9.5px] text-center rounded-lg border border-blue-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap">
+                            <button onclick="openResolvePurchaseModalByIndex(${idxArrStr})" class="w-full py-0.5 px-0.5 bg-white hover:bg-blue-50 text-blue-700 font-bold text-[9.5px] text-center rounded-md border border-blue-200 transition active:scale-95 cursor-pointer whitespace-nowrap">
                                 Kinh Doanh
                             </button>
-                            <button onclick="openResolveDebtModalByIndex(${idxArrStr})" class="w-full py-1 px-0.5 bg-white hover:bg-purple-50 text-purple-700 font-bold text-[9.5px] text-center rounded-lg border border-purple-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap">
+                            <button onclick="openResolveDebtModalByIndex(${idxArrStr})" class="w-full py-0.5 px-0.5 bg-white hover:bg-purple-50 text-purple-700 font-bold text-[9.5px] text-center rounded-md border border-purple-200 transition active:scale-95 cursor-pointer whitespace-nowrap">
                                 Công Nợ
                             </button>
-                            <button onclick="quickIgnoreMissingInAppItem(${idxArrStr})" class="w-full py-1 px-0.5 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[9.5px] text-center rounded-lg border border-slate-200 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap">
+                            <button onclick="quickIgnoreMissingInAppItem(${idxArrStr})" class="w-full py-0.5 px-0.5 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[9.5px] text-center rounded-md border border-slate-200 transition active:scale-95 cursor-pointer whitespace-nowrap">
                                 Bỏ qua
                             </button>
                         </div>
