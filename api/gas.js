@@ -5761,15 +5761,21 @@ async function fetchWalletHistoryHelper(sql, targetWallet, walletNameFallback = 
 
   // Lọc bỏ các dòng wallet_ledger bị cũ (đơn Thu Chi / Mua Hàng gốc đã đổi sang ví khác hoặc đã xóa/hủy)
   if (ledgerRows.length > 0) {
-    const famCheckIds = [];
-    const poCheckIds = [];
+    const famCheckSet = new Set();
+    const poCheckSet = new Set();
+    const splitOids = (raw) => String(raw || '').split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
     for (const r of ledgerRows) {
-      const oid = String(r.order_id || '').trim();
+      const toks = splitOids(r.order_id);
       const sm = String(r.source_module || '').trim();
-      if (!oid) continue;
-      if (sm === 'Family') famCheckIds.push(oid);
-      else if (sm === 'Purchase') poCheckIds.push(oid);
+      if (toks.length === 0) continue;
+      if (sm === 'Family') toks.forEach(t => famCheckSet.add(t));
+      else if (sm === 'Purchase') toks.forEach(t => {
+        poCheckSet.add(t);
+        poCheckSet.add(t.replace(/-\d+$/, ''));
+      });
     }
+    const famCheckIds = Array.from(famCheckSet);
+    const poCheckIds = Array.from(poCheckSet);
     if (famCheckIds.length > 0 || poCheckIds.length > 0) {
       let famQueryOk = false;
       let poQueryOk = false;
@@ -5780,7 +5786,12 @@ async function fetchWalletHistoryHelper(sql, targetWallet, walletNameFallback = 
               .catch(() => [])
           : Promise.resolve([]),
         poCheckIds.length > 0
-          ? sql`SELECT id, wallet_id, wallet_name, is_deleted, order_status FROM business_orders WHERE CAST(id AS TEXT) = ANY(${poCheckIds})`
+          ? sql`
+              SELECT id, wallet_id, wallet_name, is_deleted, order_status
+              FROM business_orders
+              WHERE CAST(id AS TEXT) = ANY(${poCheckIds})
+                 OR REGEXP_REPLACE(CAST(id AS TEXT), '-\\d+$', '') = ANY(${poCheckIds})
+            `
               .then(rows => { poQueryOk = true; return rows || []; })
               .catch(() => [])
           : Promise.resolve([])
@@ -5788,7 +5799,17 @@ async function fetchWalletHistoryHelper(sql, targetWallet, walletNameFallback = 
       const famSrcMap = new Map();
       (famSrcRows || []).forEach(r => famSrcMap.set(String(r.id).trim(), r));
       const poSrcMap = new Map();
-      (poSrcRows || []).forEach(r => poSrcMap.set(String(r.id).trim(), r));
+      const pushPo = (k, row) => {
+        if (!k) return;
+        if (!poSrcMap.has(k)) poSrcMap.set(k, []);
+        poSrcMap.get(k).push(row);
+      };
+      (poSrcRows || []).forEach(r => {
+        const fullId = String(r.id).trim();
+        pushPo(fullId, r);
+        const baseId = fullId.replace(/-\d+$/, '');
+        if (baseId !== fullId) pushPo(baseId, r);
+      });
 
       const belongsToCurrentWallet = (srcWId, srcWName) => {
         const sid = String(srcWId || '').trim().toLowerCase();
@@ -5800,27 +5821,35 @@ async function fetchWalletHistoryHelper(sql, targetWallet, walletNameFallback = 
       };
 
       ledgerRows = ledgerRows.filter(r => {
-        const oid = String(r.order_id || '').trim();
+        const toks = splitOids(r.order_id);
         const sm = String(r.source_module || '').trim();
-        if (!oid) return true;
+        if (toks.length === 0) return true;
         if (sm === 'Family' && famQueryOk) {
-          if (famSrcMap.has(oid)) {
-            const src = famSrcMap.get(oid);
-            const st = String(src.status || '').toUpperCase();
-            if (['CANCELLED', 'VOID', 'REVERSED', 'DELETED', 'DA_HUY'].includes(st)) return false;
-            return belongsToCurrentWallet(src.wallet_id, src.wallet_name);
+          const matchedFam = toks.map(t => famSrcMap.get(t)).filter(Boolean);
+          if (matchedFam.length > 0) {
+            return matchedFam.some(src => {
+              const st = String(src.status || '').toUpperCase();
+              if (['CANCELLED', 'VOID', 'REVERSED', 'DELETED', 'DA_HUY'].includes(st)) return false;
+              return belongsToCurrentWallet(src.wallet_id, src.wallet_name);
+            });
           }
           // Giao dịch gốc đã bị xóa hẳn khỏi family_transactions -> loại bỏ dòng mồ côi trên wallet_ledger
-          if (/^(FAM_|TC|FT)/i.test(oid)) return false;
+          if (toks.every(t => /^(FAM_|TC|FT)/i.test(t))) return false;
         }
         if (sm === 'Purchase' && poQueryOk) {
-          if (poSrcMap.has(oid)) {
-            const src = poSrcMap.get(oid);
-            const ost = String(src.order_status || '').toUpperCase();
-            if (src.is_deleted || ['DA_HUY', 'DA_HOAN_TIEN', 'CANCELLED', 'DELETED'].includes(ost)) return false;
-            return belongsToCurrentWallet(src.wallet_id, src.wallet_name);
+          const matchedPo = [];
+          toks.forEach(t => {
+            const arr = poSrcMap.get(t) || poSrcMap.get(t.replace(/-\d+$/, '')) || [];
+            arr.forEach(item => matchedPo.push(item));
+          });
+          if (matchedPo.length > 0) {
+            return matchedPo.some(src => {
+              const ost = String(src.order_status || '').toUpperCase();
+              if (src.is_deleted || ['DA_HUY', 'DA_HOAN_TIEN', 'CANCELLED', 'DELETED'].includes(ost)) return false;
+              return belongsToCurrentWallet(src.wallet_id, src.wallet_name);
+            });
           }
-          if (/^PO-/i.test(oid)) return false;
+          if (toks.every(t => /^PO-/i.test(t))) return false;
         }
         return true;
       });
