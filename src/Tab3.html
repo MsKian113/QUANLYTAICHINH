@@ -4437,6 +4437,19 @@
               if (res.freshData) applyTab3Data(res.freshData);
               else reloadTab3Data(true);
               if (typeof reloadTab1Data === 'function') reloadTab1Data();
+              if (typeof window.t1_syncEditedTxInReconcile === 'function' && Array.isArray(changedItems)) {
+                  changedItems.forEach(ci => {
+                      const tot = Math.round(Number(ci.sl || 1) * Number(ci.gia || 0));
+                      window.t1_syncEditedTxInReconcile({
+                          id: ci.id,
+                          amount: tot > 0 ? tot : undefined,
+                          date: ci.ngaymua || '',
+                          note: ci.tensp ? `[Mua hàng] - ${ci.tensp}` : undefined,
+                          walletId: ci.walletId || '',
+                          walletName: ci.nguontien || ''
+                      });
+                  });
+              }
               if (typeof filterCombinedOrdersList === 'function') filterCombinedOrdersList(1);
               if (res.freshTab5 && typeof applyTab5Data === 'function') {
                   applyTab5Data(res.freshTab5);

@@ -2851,6 +2851,16 @@
                   if (typeof reloadTab1Data === 'function') {
                       reloadTab1Data();
                   }
+                  if (typeof window.t1_syncEditedTxInReconcile === 'function') {
+                      window.t1_syncEditedTxInReconcile({
+                          id: targetId,
+                          amount: data.sotien,
+                          date: data.ngay,
+                          note: data.noidung || data.ghichu,
+                          walletId: data.walletId || data.wallet_id || '',
+                          walletName: data.nguontien || data.wallet_name || ''
+                      });
+                  }
               } else {
                   // Rollback nếu server trả lỗi
                   if (origTxBackup && window.rawTab2Transactions) {

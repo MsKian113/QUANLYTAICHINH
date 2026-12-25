@@ -18374,6 +18374,87 @@ Ví dụ:
     }
     window.t1_openReconcileSourceDetail = t1_openReconcileSourceDetail;
 
+    function t1_syncEditedTxInReconcile(patch) {
+        const res = window.rec_lastResult;
+        if (!res || !patch) return;
+        const rawIds = [patch.id, patch.sourceId, patch.orderId].map(x => String(x || '').trim()).filter(Boolean);
+        if (rawIds.length === 0) return;
+
+        const matchesItem = (a) => {
+            if (!a) return false;
+            const aids = [a.id, a.sourceId, a.paymentGroupId].map(x => String(x || '').trim()).filter(Boolean);
+            return aids.some(aid => rawIds.some(rid => aid === rid || aid.startsWith(rid + '-') || rid.startsWith(aid + '-')));
+        };
+
+        const recWId = String(res.walletId || '').trim().toLowerCase();
+        const recWName = String(res.walletName || '').trim().toLowerCase();
+        const newWId = String(patch.walletId || '').trim().toLowerCase();
+        const newWName = String(patch.walletName || '').trim().toLowerCase();
+        const movedToOtherWallet = Boolean((newWId || newWName) && (
+            (recWId && newWId && newWId !== recWId) ||
+            (!newWId && recWName && newWName && newWName !== recWName)
+        ));
+
+        let changed = false;
+        if (Array.isArray(res.missingInBank)) {
+            if (patch.deleted || movedToOtherWallet) {
+                const beforeLen = res.missingInBank.length;
+                res.missingInBank = res.missingInBank.filter(a => !matchesItem(a));
+                if (res.missingInBank.length !== beforeLen) changed = true;
+            } else {
+                res.missingInBank.forEach(a => {
+                    if (!matchesItem(a)) return;
+                    if (patch.amount !== undefined && patch.amount !== null && !isNaN(Number(patch.amount)) && Number(patch.amount) > 0) {
+                        a.amount = Math.round(Math.abs(Number(patch.amount)));
+                        changed = true;
+                    }
+                    if (patch.date) {
+                        a.date = (typeof formatStatementDate === 'function') ? formatStatementDate(patch.date) : patch.date;
+                        if (typeof normalizeDateToYMD === 'function') a.ymd = normalizeDateToYMD(patch.date);
+                        changed = true;
+                    }
+                    if (patch.note !== undefined && patch.note !== null && String(patch.note).trim() !== '') {
+                        a.note = String(patch.note).trim();
+                        changed = true;
+                    }
+                });
+            }
+            if (changed) {
+                res.summary = res.summary || {};
+                res.summary.missingInBankCount = res.missingInBank.length;
+            }
+        }
+
+        if (Array.isArray(res.matched) && !patch.deleted && !movedToOtherWallet) {
+            res.matched.forEach(m => {
+                if (!m || !m.app || !matchesItem(m.app)) return;
+                if (patch.amount !== undefined && patch.amount !== null && !isNaN(Number(patch.amount)) && Number(patch.amount) > 0) {
+                    m.app.amount = Math.round(Math.abs(Number(patch.amount)));
+                    changed = true;
+                }
+                if (patch.date) {
+                    m.app.date = (typeof formatStatementDate === 'function') ? formatStatementDate(patch.date) : patch.date;
+                    changed = true;
+                }
+                if (patch.note !== undefined && patch.note !== null && String(patch.note).trim() !== '') {
+                    m.app.note = String(patch.note).trim();
+                    changed = true;
+                }
+            });
+        }
+
+        if (changed) {
+            if (typeof renderReconciliationResults === 'function') {
+                renderReconciliationResults(res);
+            }
+            const mcModal = document.getElementById('modal-manual-combine');
+            if (mcModal && !mcModal.classList.contains('hidden') && typeof renderManualCombineModal === 'function') {
+                renderManualCombineModal();
+            }
+        }
+    }
+    window.t1_syncEditedTxInReconcile = t1_syncEditedTxInReconcile;
+
     function openManualCombineModal(singleAppId, singleBankIdx) {
         const appMissing = (window.rec_lastResult && window.rec_lastResult.missingInBank) || [];
         const bankMissing = (window.rec_lastResult && window.rec_lastResult.missingInApp) || [];
@@ -24636,6 +24717,16 @@ Ví dụ:
                   }
                   if (typeof reloadTab1Data === 'function') {
                       reloadTab1Data();
+                  }
+                  if (typeof window.t1_syncEditedTxInReconcile === 'function') {
+                      window.t1_syncEditedTxInReconcile({
+                          id: targetId,
+                          amount: data.sotien,
+                          date: data.ngay,
+                          note: data.noidung || data.ghichu,
+                          walletId: data.walletId || data.wallet_id || '',
+                          walletName: data.nguontien || data.wallet_name || ''
+                      });
                   }
               } else {
                   // Rollback nếu server trả lỗi
@@ -32942,6 +33033,19 @@ Ví dụ:
               if (res.freshData) applyTab3Data(res.freshData);
               else reloadTab3Data(true);
               if (typeof reloadTab1Data === 'function') reloadTab1Data();
+              if (typeof window.t1_syncEditedTxInReconcile === 'function' && Array.isArray(changedItems)) {
+                  changedItems.forEach(ci => {
+                      const tot = Math.round(Number(ci.sl || 1) * Number(ci.gia || 0));
+                      window.t1_syncEditedTxInReconcile({
+                          id: ci.id,
+                          amount: tot > 0 ? tot : undefined,
+                          date: ci.ngaymua || '',
+                          note: ci.tensp ? `[Mua hàng] - ${ci.tensp}` : undefined,
+                          walletId: ci.walletId || '',
+                          walletName: ci.nguontien || ''
+                      });
+                  });
+              }
               if (typeof filterCombinedOrdersList === 'function') filterCombinedOrdersList(1);
               if (res.freshTab5 && typeof applyTab5Data === 'function') {
                   applyTab5Data(res.freshTab5);
