@@ -5759,6 +5759,61 @@ async function fetchWalletHistoryHelper(sql, targetWallet, walletNameFallback = 
     ledgerRows = [];
   }
 
+  // Lọc bỏ các dòng wallet_ledger bị cũ (đơn Thu Chi / Mua Hàng gốc đã đổi sang ví khác hoặc đã xóa/hủy)
+  if (ledgerRows.length > 0) {
+    const famCheckIds = [];
+    const poCheckIds = [];
+    for (const r of ledgerRows) {
+      const oid = String(r.order_id || '').trim();
+      const sm = String(r.source_module || '').trim();
+      if (!oid) continue;
+      if (sm === 'Family') famCheckIds.push(oid);
+      else if (sm === 'Purchase') poCheckIds.push(oid);
+    }
+    if (famCheckIds.length > 0 || poCheckIds.length > 0) {
+      const [famSrcRows, poSrcRows] = await Promise.all([
+        famCheckIds.length > 0
+          ? sql`SELECT id, wallet_id, wallet_name, status FROM family_transactions WHERE CAST(id AS TEXT) = ANY(${famCheckIds})`.catch(() => [])
+          : Promise.resolve([]),
+        poCheckIds.length > 0
+          ? sql`SELECT id, wallet_id, wallet_name, is_deleted, order_status FROM business_orders WHERE CAST(id AS TEXT) = ANY(${poCheckIds})`.catch(() => [])
+          : Promise.resolve([])
+      ]);
+      const famSrcMap = new Map();
+      (famSrcRows || []).forEach(r => famSrcMap.set(String(r.id).trim(), r));
+      const poSrcMap = new Map();
+      (poSrcRows || []).forEach(r => poSrcMap.set(String(r.id).trim(), r));
+
+      const belongsToCurrentWallet = (srcWId, srcWName) => {
+        const sid = String(srcWId || '').trim().toLowerCase();
+        const sname = String(srcWName || '').trim().toLowerCase();
+        if (!sid && !sname) return false;
+        if (exactIdLow && (sid === exactIdLow || sname === exactIdLow)) return true;
+        if (exactNameLow && (sname === exactNameLow || sid === exactNameLow)) return true;
+        return false;
+      };
+
+      ledgerRows = ledgerRows.filter(r => {
+        const oid = String(r.order_id || '').trim();
+        const sm = String(r.source_module || '').trim();
+        if (!oid) return true;
+        if (sm === 'Family' && famSrcMap.has(oid)) {
+          const src = famSrcMap.get(oid);
+          const st = String(src.status || '').toUpperCase();
+          if (['CANCELLED', 'VOID', 'REVERSED', 'DELETED', 'DA_HUY'].includes(st)) return false;
+          return belongsToCurrentWallet(src.wallet_id, src.wallet_name);
+        }
+        if (sm === 'Purchase' && poSrcMap.has(oid)) {
+          const src = poSrcMap.get(oid);
+          const ost = String(src.order_status || '').toUpperCase();
+          if (src.is_deleted || ['DA_HUY', 'DA_HOAN_TIEN', 'CANCELLED', 'DELETED'].includes(ost)) return false;
+          return belongsToCurrentWallet(src.wallet_id, src.wallet_name);
+        }
+        return true;
+      });
+    }
+  }
+
   const history = [];
   const ledgerOrderIds = new Set();
   const ledgerPaymentGroupIds = new Set();
@@ -11950,6 +12005,15 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               statement_date = ${stmtToSet}
             WHERE id = ${targetId}
           `;
+
+          if (isWalletChanged) {
+            await sql`
+              UPDATE wallet_ledger SET
+                wallet_id = ${targetWId},
+                wallet_name = ${targetWName}
+              WHERE id = ${targetId} OR order_id = ${targetId}
+            `.catch(() => {});
+          }
 
           if (Boolean(formData.mau) && effectiveContent) {
             await upsertFamilyTemplateCategory(sql, { content: effectiveContent, huId: effectiveHuId, huName: effectiveHu, walletId: targetWId, walletName: targetWName });
