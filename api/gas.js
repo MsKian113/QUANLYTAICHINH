@@ -9493,13 +9493,17 @@ export default async function handler(req, res) {
           return res.status(200).json({ success: false, message: 'Nội dung sao kê hoặc file tải lên trống!' });
         }
 
-        const directionRules = isCredit
+        const isRevolutStmt = /revolut/i.test(walletName)
+          || (/種類\s*,\s*サービス\s*,\s*開始日\s*,\s*完了日/i.test(rawText))
+          || (/Type\s*,\s*Product\s*,\s*Started Date\s*,\s*Completed Date/i.test(rawText));
+
+        const directionRules = (isCredit && !isRevolutStmt)
           ? `LOẠI TÀI KHOẢN: THẺ TÍN DỤNG (CREDIT CARD${walletName ? ' - ' + walletName : ''}).
 - Các khoản quẹt thẻ, mua hàng, thanh toán, 利用金額 (số dương không dấu hoặc chi tiêu) => BẮT BUỘC "direction": "CHI".
 - Các khoản hoàn tiền, hủy đơn, 返品, 取消, 差戻し, 返戻, 入金, số có dấu âm (-) trên sao kê thẻ => "direction": "THU".`
-          : `LOẠI TÀI KHOẢN: TÀI KHOẢN NGÂN HÀNG / THẺ DEBIT${walletName ? ' - ' + walletName : ''}.
-- Các khoản chi ra, rút tiền, chuyển khoản đi, phí chuyển khoản, cột 出金 / お支払金額 / 支払 / 引出, hoặc số có dấu trừ (- / ▲ / △) => BẮT BUỘC "direction": "CHI".
-- Các khoản tiền vào, nhận lương, nạp tiền, hoàn tiền, cột 入金 / お預り金額 / 預入, hoặc số dương không dấu khi sao kê dùng dấu trừ (-) cho khoản chi (vd Rakuten Bank: "-32,100" là CHI, "240,000" là THU) => "direction": "THU".`;
+          : `LOẠI TÀI KHOẢN: TÀI KHOẢN NGÂN HÀNG / THẺ DEBIT / REVOLUT${walletName ? ' - ' + walletName : ''}.
+- Các khoản chi ra, カード支払い, rút tiền, chuyển khoản đi, phí chuyển khoản, cột 出金 / お支払金額 / 支払 / 引出, hoặc số có dấu trừ (- / ▲ / △, vd "-6000", "-27500") => BẮT BUỘC "direction": "CHI".
+- Các khoản tiền vào, チャージ (nạp tiền), nhận lương, hoàn tiền, cột 入金 / お預り金額 / 預入, hoặc số dương không dấu (vd "100000") khi sao kê dùng dấu trừ (-) cho khoản chi => "direction": "THU".`;
 
         const buildStatementPrompt = (chunkText) => `Bạn là chuyên gia kế toán bóc tách sao kê ngân hàng và thẻ tín dụng Nhật Bản & quốc tế (Resona, MUFG/UFJ, SMBC, Rakuten Bank, PayPay Bank, Yucho, Mizuho, SBI, Sony Bank, Revolut, Rakuten Card, Vpass/Amazon, Aeon, View Card, JCB...).
 ${chunkText ? `Dưới đây là nội dung sao kê (copy-paste hoặc file CSV/TXT):\n---\n${chunkText}\n---` : `Hãy đọc kỹ toàn bộ các trang trong tài liệu sao kê đính kèm.`}
@@ -9508,10 +9512,11 @@ ${directionRules}
 
 QUY TẮC QUAN TRỌNG:
 1. NGÀY THÁNG ("date": "YYYY-MM-DD"):
-   - Nếu là Revolut CSV (có cột Started Date, Completed Date, Description, Amount, Fee, Currency, State, Balance):
-     * BỎ QUA hoàn toàn các dòng có State là REVERTED, DECLINED, FAILED, CANCELLED, PENDING (hoặc tiếng Nhật: キャンセル, 失敗, 取消済, 保留中). Chỉ lấy dòng COMPLETED / 完了!
-     * Dùng cột Completed Date (nếu trống thì lấy Started Date), bỏ phần giờ phút giây HH:MM:SS => chỉ giữ "YYYY-MM-DD".
-     * Cột Amount: số âm (vd -5782) => "direction": "CHI", amount = 5782; số dương (vd 100000) => "direction": "THU", amount = 100000. Không nhầm cột Fee hoặc Balance thành Amount!
+   - Nếu là Revolut CSV (tiếng Nhật: "種類,サービス,開始日,完了日,お取引,金額,手数料,通貨,状態,残高" hoặc tiếng Anh: "Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance"):
+     * BỎ QUA hoàn toàn các dòng có 状態 / State là: 差し戻された, 保留中, キャンセル, 失敗, 取消済, REVERTED, DECLINED, FAILED, CANCELLED, PENDING. CHỈ LẤY các dòng 完了済み / COMPLETED!
+     * Dùng cột 完了日 / Completed Date (nếu trống thì lấy 開始日 / Started Date), bỏ phần giờ phút giây HH:MM:SS => chỉ giữ "YYYY-MM-DD".
+     * Cột 金額 / Amount: số âm (vd -6000, -2968) => BẮT BUỘC "direction": "CHI", amount = 6000; số dương (vd 100000, チャージ) => "direction": "THU", amount = 100000. Không nhầm cột 手数料/Fee hoặc 残高/Balance thành Amount!
+     * Cột 残高 / Balance: lấy số nguyên vào "balance".
    - Nếu CSV tách 3 cột năm/tháng/ngày (vd: "2026,12,23" hoặc 操作日(年),(月),(日)) => ghép lại thành "2026-12-23".
    - Nếu là kiểu Nhật MM/DD không có năm (vd UFJ: "11/25", "12/10", "12/23") => số trước là THÁNG, số sau là NGÀY, dùng năm ${defaultYear} (vd "12/10" => "${defaultYear}-12-10").
    - Nếu là niên hiệu Nhật: 令和8年 (R8/R08) = 2026, 令和7年 (R7/R07) = 2025, công thức 2018 + số năm Reiwa.

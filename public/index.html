@@ -15996,6 +15996,53 @@ Ví dụ:
      */
     function parseBankStatementRaw(rawText, isCredit, templateInfo = null) {
         if (!rawText || typeof rawText !== 'string') return [];
+
+        // Nhánh riêng cho Revolut CSV (tiếng Nhật & tiếng Anh) khi AI rơi về Regex dự phòng
+        const firstNonEmptyLine = (rawText.split(/\r?\n/).find(l => l.trim() !== '') || '').trim();
+        const isRevolutJpCsv = /種類\s*,\s*サービス\s*,\s*開始日\s*,\s*完了日/.test(firstNonEmptyLine);
+        const isRevolutEnCsv = /Type\s*,\s*Product\s*,\s*Started Date\s*,\s*Completed Date/i.test(firstNonEmptyLine);
+        if (isRevolutJpCsv || isRevolutEnCsv) {
+            const revLines = rawText.split(/\r?\n/).filter(l => l.trim() !== '').slice(1);
+            const revEntries = [];
+            revLines.forEach((line, idx) => {
+                // Tách CSV có hỗ trợ dấu ngoặc kép
+                const cols = [];
+                let cur = '', inQ = false;
+                for (let i = 0; i < line.length; i++) {
+                    const ch = line[i];
+                    if (ch === '"') { inQ = !inQ; }
+                    else if (ch === ',' && !inQ) { cols.push(cur.trim()); cur = ''; }
+                    else { cur += ch; }
+                }
+                cols.push(cur.trim());
+                if (cols.length < 9) return;
+                const state = String(cols[8] || '').trim();
+                if (/差し戻|保留|キャンセル|失敗|取消|REVERTED|DECLINED|FAILED|CANCELLED|PENDING/i.test(state)) return;
+                const rawDt = String(cols[3] || cols[2] || '').trim().split(' ')[0];
+                const ymd = /^\d{4}-\d{2}-\d{2}$/.test(rawDt) ? rawDt : '';
+                if (!ymd) return;
+                const fmtDate = `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}/${ymd.slice(0, 4)}`;
+                const desc = String(cols[4] || cols[0] || 'Revolut').trim();
+                const rawAmt = Number(String(cols[5] || '0').replace(/[^\d.-]/g, ''));
+                if (!Number.isFinite(rawAmt) || Math.abs(rawAmt) < 1) return;
+                const rawBal = cols[9] !== undefined && cols[9] !== '' ? Number(String(cols[9]).replace(/[^\d.-]/g, '')) : null;
+                revEntries.push({
+                    id: 'REV_CSV_' + (idx + 1),
+                    date: fmtDate,
+                    ymd,
+                    note: desc,
+                    amount: Math.round(Math.abs(rawAmt)),
+                    type: rawAmt >= 0 ? '+' : '-',
+                    balance: (rawBal !== null && Number.isFinite(rawBal)) ? Math.round(rawBal) : null,
+                    rawLine: line
+                });
+            });
+            if (revEntries.length > 0) {
+                const lastWithBal = [...revEntries].reverse().find(e => e.balance !== null);
+                if (lastWithBal) revEntries.statementClosingBalance = lastWithBal.balance;
+            }
+            return revEntries;
+        }
         const baseClean = rawText
             .replace(/^\uFEFF/, '')
             .replace(/[\uFF01-\uFF5E]/g, function(ch) {
