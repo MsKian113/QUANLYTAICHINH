@@ -6421,6 +6421,12 @@ async function ensureRecurringDebtsSchema(sql, dbKey) {
   try {
     await Promise.all([
       sql`ALTER TABLE wallets ADD COLUMN IF NOT EXISTS limit_group TEXT DEFAULT ''`.catch(() => {}),
+      sql`ALTER TABLE bank_reconciliations ALTER COLUMN app_tx_id TYPE TEXT`.catch(() => {}),
+      sql`ALTER TABLE bank_reconciliations ALTER COLUMN bank_signature TYPE TEXT`.catch(() => {}),
+      sql`ALTER TABLE bank_reconciliations ALTER COLUMN batch_id TYPE TEXT`.catch(() => {}),
+      sql`ALTER TABLE bank_reconciliations ALTER COLUMN notes TYPE TEXT`.catch(() => {}),
+      sql`ALTER TABLE bank_reconciliations ALTER COLUMN bank_date TYPE TEXT`.catch(() => {}),
+      sql`ALTER TABLE bank_reconciliations ALTER COLUMN app_date TYPE TEXT`.catch(() => {}),
       sql`ALTER TABLE debts ADD COLUMN IF NOT EXISTS recurring_id TEXT DEFAULT ''`.catch(() => {}),
       sql`ALTER TABLE debts ADD COLUMN IF NOT EXISTS recurring_period TEXT DEFAULT ''`.catch(() => {}),
       sql`CREATE TABLE IF NOT EXISTS recurring_debts (
