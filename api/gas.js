@@ -5760,6 +5760,7 @@ async function fetchWalletHistoryHelper(sql, targetWallet, walletNameFallback = 
   }
 
   // Lọc bỏ các dòng wallet_ledger bị cũ (đơn Thu Chi / Mua Hàng gốc đã đổi sang ví khác hoặc đã xóa/hủy)
+  const famSrcMap = new Map();
   if (ledgerRows.length > 0) {
     const famCheckSet = new Set();
     const poCheckSet = new Set();
@@ -5781,7 +5782,7 @@ async function fetchWalletHistoryHelper(sql, targetWallet, walletNameFallback = 
       let poQueryOk = false;
       const [famSrcRows, poSrcRows] = await Promise.all([
         famCheckIds.length > 0
-          ? sql`SELECT id, wallet_id, wallet_name, status FROM family_transactions WHERE CAST(id AS TEXT) = ANY(${famCheckIds})`
+          ? sql`SELECT id, wallet_id, wallet_name, status, type, content FROM family_transactions WHERE CAST(id AS TEXT) = ANY(${famCheckIds})`
               .then(rows => { famQueryOk = true; return rows || []; })
               .catch(() => [])
           : Promise.resolve([]),
@@ -5796,7 +5797,6 @@ async function fetchWalletHistoryHelper(sql, targetWallet, walletNameFallback = 
               .catch(() => [])
           : Promise.resolve([])
       ]);
-      const famSrcMap = new Map();
       (famSrcRows || []).forEach(r => famSrcMap.set(String(r.id).trim(), r));
       const poSrcMap = new Map();
       const pushPo = (k, row) => {
@@ -5872,6 +5872,13 @@ async function fetchWalletHistoryHelper(sql, targetWallet, walletNameFallback = 
       let typeSign = isCredit
         ? ((dir === 'DECREASE' || dir === 'IN' || dir === '+') ? '+' : '-')
         : ((dir === 'IN' || dir === 'INCREASE' || dir === '+') ? '+' : '-');
+      // Đồng bộ chuẩn dấu (+/-) từ bảng gốc family_transactions (tránh đơn Thu/Hoàn tiền bị hiển thị âm do direction cũ)
+      const famSrc = (srcModule === 'Family' && oid) ? famSrcMap.get(oid) : null;
+      if (famSrc) {
+        const ftLow = String(famSrc.type || '').trim().toLowerCase();
+        const isFamThu = ftLow === 'thu' || ftLow === 'khoản thu' || ftLow === 'thu nhập' || ftLow.startsWith('thu');
+        typeSign = isFamThu ? '+' : '-';
+      }
       // Guard legacy Purchase inserts that hardcoded direction='INCREASE' for DEBIT wallets
       if (!isCredit && srcModule === 'Purchase' && (evType === 'PURCHASE_CHARGE' || evType === 'PREORDER_HOLD')) {
         typeSign = '-';
@@ -5893,6 +5900,9 @@ async function fetchWalletHistoryHelper(sql, targetWallet, walletNameFallback = 
       const stmtDate = isCardSettleRow ? fmtDate : (formatYMDToDDMMYYYY(r.statement_date) || fmtDate);
       const isPre = String(r.status || '').toUpperCase() === 'PENDING' || String(r.effect_type || '').toUpperCase() === 'PREORDER_HOLD' || (evType === 'PREORDER_HOLD' && String(r.status || '').toUpperCase() !== 'POSTED');
       let noteText = r.note || `[${modDisplay}] Giao dịch`;
+      if (famSrc && famSrc.content && (!r.note || /^\[Thu Chi\]\s*Giao dịch$/i.test(String(r.note).trim()))) {
+        noteText = String(famSrc.content).trim();
+      }
       if (srcModule === 'Purchase') {
         if (!isPre && /^\[Pre(?:[-\s]*order(?:\s*Mua\s*hàng)?)?\]\s*-\s*/i.test(noteText)) {
           noteText = noteText.replace(/^\[Pre(?:[-\s]*order(?:\s*Mua\s*hàng)?)?\]\s*-\s*/i, '[Mua hàng] - ');
@@ -12095,11 +12105,16 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
             WHERE id = ${targetId}
           `;
 
-          if (isWalletChanged) {
+          if (isWalletChanged || (oldIsThu !== newIsThu) || effectiveContent) {
+            const targetWObjForLed = await findWalletByOrderName(sql, { walletId: targetWId, walletName: targetWName }).catch(() => null);
+            const isTargetCreditLed = targetWObjForLed ? String(targetWObjForLed.type || '').toUpperCase() === 'CREDIT' : false;
+            const newLedDir = newIsThu ? (isTargetCreditLed ? 'DECREASE' : 'IN') : (isTargetCreditLed ? 'INCREASE' : 'OUT');
             await sql`
               UPDATE wallet_ledger SET
                 wallet_id = ${targetWId},
-                wallet_name = ${targetWName}
+                wallet_name = ${targetWName},
+                direction = ${newLedDir},
+                note = COALESCE(NULLIF(${effectiveContent || effectiveNote}, ''), note)
               WHERE id = ${targetId} OR order_id = ${targetId}
             `.catch(() => {});
           }
