@@ -253,6 +253,21 @@ var GMAIL_ORDER_FOLDER = "MUAHANG";
 var VERCEL_WEBHOOK_URL = "https://qlytaichinh.vercel.app/api/gas";
 var VERCEL_API_KEY = "KIAN_FIN_2026";
 
+// Cấu hình giờ ngủ ban đêm (giờ Nhật JST = UTC+9) để Neon Postgres tự ngủ (Scale to zero), tiết kiệm CU-hours
+var QUIET_HOURS_START_JST = 0;       // 00:00 JST bắt đầu tạm dừng quét tự động
+var QUIET_HOURS_END_JST = 7;         // 07:00 JST tự động quét lại (nếu start > end ví dụ 23 -> 7 vẫn hỗ trợ đúng)
+var AUTO_SYNC_INTERVAL_MINUTES = 30; // Quét mỗi 30 phút ban ngày thay vì 15 phút để DB kịp ngủ
+
+function isQuietHoursJST() {
+  var hourJst = parseInt(Utilities.formatDate(new Date(), "Asia/Tokyo", "H"), 10);
+  if (isNaN(hourJst)) return false;
+  if (QUIET_HOURS_START_JST === QUIET_HOURS_END_JST) return false;
+  if (QUIET_HOURS_START_JST < QUIET_HOURS_END_JST) {
+    return hourJst >= QUIET_HOURS_START_JST && hourJst < QUIET_HOURS_END_JST;
+  }
+  return hourJst >= QUIET_HOURS_START_JST || hourJst < QUIET_HOURS_END_JST;
+}
+
 function enableAutomaticEmailSync() {
   var ui = SpreadsheetApp.getUi();
   try {
@@ -261,16 +276,17 @@ function enableAutomaticEmailSync() {
 
     ScriptApp.newTrigger('syncAllEmailsToApp')
       .timeBased()
-      .everyMinutes(15)
+      .everyMinutes(AUTO_SYNC_INTERVAL_MINUTES)
       .create();
 
     ui.alert(
       'Kích Hoạt Thành Công',
-      '✅ Đã bật chế độ TỰ ĐỘNG BẮT MAIL 24/7 (quét mỗi 15 phút, tối ưu hạn mức Gmail)!\n\n' +
-      'Hệ thống tự động quét 2 thư mục:\n' +
+      '✅ Đã bật chế độ TỰ ĐỘNG BẮT MAIL TIẾT KIỆM!\n\n' +
+      '• Ban ngày: quét mỗi ' + AUTO_SYNC_INTERVAL_MINUTES + ' phút\n' +
+      '• Ban đêm (' + QUIET_HOURS_START_JST + ':00 – ' + QUIET_HOURS_END_JST + ':00 JST): tự ngủ để Neon Postgres không tốn CU-hours\n' +
       '• 💳 Thẻ & Ngân hàng: "' + GMAIL_BANK_FOLDER + '"\n' +
       '• 📦 Đơn mua hàng sàn: "' + GMAIL_ORDER_FOLDER + '"\n\n' +
-      'Mọi email mới sẽ tự động gửi sang Vercel và phân tích bằng Gemini AI.',
+      'Các email đến ban đêm sẽ được tự động gom và xử lý ngay khi sang 07:00 sáng (hoặc bấm Quét thủ công bất cứ lúc nào).',
       ui.ButtonSet.OK
     );
   } catch (err) {
@@ -292,7 +308,13 @@ function disableAutomaticEmailSync(silent) {
   }
 }
 
-function syncAllEmailsToApp() {
+function syncAllEmailsToApp(forceRun) {
+  var isManual = forceRun === true;
+  if (!isManual && isQuietHoursJST()) {
+    console.log("🌙 Đang trong giờ ngủ ban đêm (" + QUIET_HOURS_START_JST + ":00–" + QUIET_HOURS_END_JST + ":00 JST) — bỏ qua lần quét tự động để Neon tự ngủ.");
+    return { bankCount: 0, orderCount: 0, total: 0, skippedQuietHours: true };
+  }
+
   var bankCount = 0;
   var orderCount = 0;
 
@@ -318,7 +340,7 @@ function syncAllEmailsToApp() {
 }
 
 function manualSyncAllEmailsFromMenu() {
-  var res = syncAllEmailsToApp();
+  var res = syncAllEmailsToApp(true);
   var ui = SpreadsheetApp.getUi();
   ui.alert(
     'Kết Quả Quét Mail',
