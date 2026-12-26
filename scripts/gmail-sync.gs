@@ -253,10 +253,20 @@ var GMAIL_ORDER_FOLDER = "MUAHANG";
 var VERCEL_WEBHOOK_URL = "https://qlytaichinh.vercel.app/api/gas";
 var VERCEL_API_KEY = "KIAN_FIN_2026";
 
-// Cấu hình giờ ngủ ban đêm (giờ Nhật JST = UTC+9) để Neon Postgres tự ngủ (Scale to zero), tiết kiệm CU-hours
-var QUIET_HOURS_START_JST = 0;       // 00:00 JST bắt đầu tạm dừng quét tự động
-var QUIET_HOURS_END_JST = 7;         // 07:00 JST tự động quét lại (nếu start > end ví dụ 23 -> 7 vẫn hỗ trợ đúng)
-var AUTO_SYNC_INTERVAL_MINUTES = 30; // Quét mỗi 30 phút ban ngày thay vì 15 phút để DB kịp ngủ
+// Cấu hình tiết kiệm hạn mức Neon Postgres (giờ Nhật JST = UTC+9)
+var PAUSE_AUTO_SYNC_UNTIL_JST = "2027-01-01"; // Tạm ngừng tự động quét tới đầu tháng sau (đặt "" để tắt tạm ngừng)
+var QUIET_HOURS_START_JST = 0;                // 00:00 JST bắt đầu ngủ ban đêm
+var QUIET_HOURS_END_JST = 7;                  // 07:00 JST tự động thức dậy quét lại
+var AUTO_SYNC_INTERVAL_HOURS = 3;             // Quét mỗi 3 tiếng/lần ban ngày để tránh đánh thức DB liên tục
+var MAX_AUTO_SYNCS_PER_MONTH = 220;           // Giới hạn an toàn số lần tự quét/tháng (~180 lần là bình thường ở chu kỳ 3h)
+
+function getJstTodayIso() {
+  return Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
+}
+
+function getJstYearMonth() {
+  return Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM");
+}
 
 function isQuietHoursJST() {
   var hourJst = parseInt(Utilities.formatDate(new Date(), "Asia/Tokyo", "H"), 10);
@@ -268,6 +278,66 @@ function isQuietHoursJST() {
   return hourJst >= QUIET_HOURS_START_JST || hourJst < QUIET_HOURS_END_JST;
 }
 
+function checkAutoSyncBlockedReason() {
+  var todayJst = getJstTodayIso();
+  if (PAUSE_AUTO_SYNC_UNTIL_JST && todayJst < PAUSE_AUTO_SYNC_UNTIL_JST) {
+    return "Đang tạm ngừng quét tự động đến " + PAUSE_AUTO_SYNC_UNTIL_JST + " (JST) để chờ đầu tháng mới.";
+  }
+
+  var props = PropertiesService.getScriptProperties();
+  var curMonth = getJstYearMonth();
+  var pausedMonth = props.getProperty("NEON_AUTO_SYNC_PAUSED_MONTH") || "";
+  if (pausedMonth === curMonth) {
+    var reason = props.getProperty("NEON_AUTO_SYNC_PAUSED_REASON") || "Phát hiện hết/gần hết hạn mức Neon.";
+    return "Đã tự ngắt quét tự động trong tháng " + curMonth + " (" + reason + ") — vui lòng quét thủ công.";
+  }
+
+  var countMonth = props.getProperty("AUTO_SYNC_COUNT_MONTH") || "";
+  var runCount = (countMonth === curMonth) ? parseInt(props.getProperty("AUTO_SYNC_COUNT_VAL") || "0", 10) : 0;
+  if (MAX_AUTO_SYNCS_PER_MONTH > 0 && runCount >= MAX_AUTO_SYNCS_PER_MONTH) {
+    return "Đã đạt ngưỡng an toàn " + MAX_AUTO_SYNCS_PER_MONTH + " lần tự quét trong tháng " + curMonth + " — chuyển sang quét thủ công.";
+  }
+
+  return "";
+}
+
+function incrementMonthlyAutoSyncCount() {
+  var props = PropertiesService.getScriptProperties();
+  var curMonth = getJstYearMonth();
+  var countMonth = props.getProperty("AUTO_SYNC_COUNT_MONTH") || "";
+  var runCount = (countMonth === curMonth) ? parseInt(props.getProperty("AUTO_SYNC_COUNT_VAL") || "0", 10) : 0;
+  props.setProperty("AUTO_SYNC_COUNT_MONTH", curMonth);
+  props.setProperty("AUTO_SYNC_COUNT_VAL", String(runCount + 1));
+}
+
+function detectAndPauseOnQuotaExceeded(httpCode, bodyText) {
+  var textLow = String(bodyText || "").toLowerCase();
+  var isQuota = (httpCode === 402) ||
+    textLow.indexOf("exceeded the quota") !== -1 ||
+    textLow.indexOf("quota") !== -1 && (httpCode >= 400 || textLow.indexOf("upgrade your plan") !== -1 || textLow.indexOf("402") !== -1);
+  if (!isQuota) return false;
+
+  var props = PropertiesService.getScriptProperties();
+  var curMonth = getJstYearMonth();
+  props.setProperty("NEON_AUTO_SYNC_PAUSED_MONTH", curMonth);
+  props.setProperty("NEON_AUTO_SYNC_PAUSED_REASON", "HTTP " + httpCode + " Neon quota exceeded lúc " + Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd HH:mm") + " JST");
+  console.error("🛑 Đã tự động NGẮT quét mail tự động tháng " + curMonth + " do Neon báo hết hạn mức (HTTP " + httpCode + ")!");
+  return true;
+}
+
+function clearQuotaPauseAndResume() {
+  var props = PropertiesService.getScriptProperties();
+  props.deleteProperty("NEON_AUTO_SYNC_PAUSED_MONTH");
+  props.deleteProperty("NEON_AUTO_SYNC_PAUSED_REASON");
+  props.setProperty("AUTO_SYNC_COUNT_MONTH", getJstYearMonth());
+  props.setProperty("AUTO_SYNC_COUNT_VAL", "0");
+  try {
+    SpreadsheetApp.getUi().alert("Đã Mở Lại", "✅ Đã xóa cờ ngắt hạn mức và reset bộ đếm tháng. Có thể quét tự động lại (trừ khi đang trong PAUSE_AUTO_SYNC_UNTIL_JST).", SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (e) {
+    console.log("Đã reset cờ ngắt hạn mức Neon.");
+  }
+}
+
 function enableAutomaticEmailSync() {
   var ui = SpreadsheetApp.getUi();
   try {
@@ -276,17 +346,17 @@ function enableAutomaticEmailSync() {
 
     ScriptApp.newTrigger('syncAllEmailsToApp')
       .timeBased()
-      .everyMinutes(AUTO_SYNC_INTERVAL_MINUTES)
+      .everyHours(AUTO_SYNC_INTERVAL_HOURS)
       .create();
 
     ui.alert(
       'Kích Hoạt Thành Công',
-      '✅ Đã bật chế độ TỰ ĐỘNG BẮT MAIL TIẾT KIỆM!\n\n' +
-      '• Ban ngày: quét mỗi ' + AUTO_SYNC_INTERVAL_MINUTES + ' phút\n' +
-      '• Ban đêm (' + QUIET_HOURS_START_JST + ':00 – ' + QUIET_HOURS_END_JST + ':00 JST): tự ngủ để Neon Postgres không tốn CU-hours\n' +
-      '• 💳 Thẻ & Ngân hàng: "' + GMAIL_BANK_FOLDER + '"\n' +
-      '• 📦 Đơn mua hàng sàn: "' + GMAIL_ORDER_FOLDER + '"\n\n' +
-      'Các email đến ban đêm sẽ được tự động gom và xử lý ngay khi sang 07:00 sáng (hoặc bấm Quét thủ công bất cứ lúc nào).',
+      '✅ Đã bật chế độ TỰ ĐỘNG BẮT MAIL SIÊU TIẾT KIỆM!\n\n' +
+      '• Chu kỳ ban ngày: mỗi ' + AUTO_SYNC_INTERVAL_HOURS + ' tiếng/lần\n' +
+      '• Ban đêm (' + QUIET_HOURS_START_JST + ':00 – ' + QUIET_HOURS_END_JST + ':00 JST): tự ngủ\n' +
+      (PAUSE_AUTO_SYNC_UNTIL_JST ? ('• Tạm ngừng hiện tại đến: ' + PAUSE_AUTO_SYNC_UNTIL_JST + ' (JST)\n') : '') +
+      '• Cầu dao an toàn: tự NGẮT cả tháng nếu Neon báo HTTP 402/hết quota hoặc chạm ' + MAX_AUTO_SYNCS_PER_MONTH + ' lần/tháng\n\n' +
+      'Bạn vẫn có thể bấm Quét thủ công bất cứ lúc nào.',
       ui.ButtonSet.OK
     );
   } catch (err) {
@@ -310,9 +380,17 @@ function disableAutomaticEmailSync(silent) {
 
 function syncAllEmailsToApp(forceRun) {
   var isManual = forceRun === true;
-  if (!isManual && isQuietHoursJST()) {
-    console.log("🌙 Đang trong giờ ngủ ban đêm (" + QUIET_HOURS_START_JST + ":00–" + QUIET_HOURS_END_JST + ":00 JST) — bỏ qua lần quét tự động để Neon tự ngủ.");
-    return { bankCount: 0, orderCount: 0, total: 0, skippedQuietHours: true };
+  if (!isManual) {
+    var blockReason = checkAutoSyncBlockedReason();
+    if (blockReason) {
+      console.log("⏸ " + blockReason);
+      return { bankCount: 0, orderCount: 0, total: 0, skipped: true, reason: blockReason };
+    }
+    if (isQuietHoursJST()) {
+      console.log("🌙 Đang trong giờ ngủ ban đêm (" + QUIET_HOURS_START_JST + ":00–" + QUIET_HOURS_END_JST + ":00 JST) — bỏ qua lần quét tự động để Neon tự ngủ.");
+      return { bankCount: 0, orderCount: 0, total: 0, skippedQuietHours: true };
+    }
+    incrementMonthlyAutoSyncCount();
   }
 
   var bankCount = 0;
@@ -324,10 +402,18 @@ function syncAllEmailsToApp(forceRun) {
     console.error("Lỗi sync bank emails:", bErr);
   }
 
+  if (!isManual && checkAutoSyncBlockedReason()) {
+    return { bankCount: bankCount, orderCount: 0, total: bankCount, pausedByQuota: true };
+  }
+
   try {
     orderCount = syncOrderEmailsToApp(true);
   } catch (oErr) {
     console.error("Lỗi sync order emails:", oErr);
+  }
+
+  if (!isManual && checkAutoSyncBlockedReason()) {
+    return { bankCount: bankCount, orderCount: orderCount, total: bankCount + orderCount, pausedByQuota: true };
   }
 
   try {
@@ -459,8 +545,11 @@ function syncOrderEmailsToApp(silent) {
           payload: JSON.stringify(payload),
           muteHttpExceptions: true
         });
-
-        var resJson = JSON.parse(response.getContentText());
+        var respText = response.getContentText();
+        if (detectAndPauseOnQuotaExceeded(response.getResponseCode(), respText)) {
+          return syncedCount;
+        }
+        var resJson = JSON.parse(respText);
         if (resJson && resJson.success) {
           syncedCount++;
         }
@@ -533,8 +622,11 @@ function syncBankEmailsToApp(silent) {
           payload: JSON.stringify(payload),
           muteHttpExceptions: true
         });
-
-        var resJson = JSON.parse(response.getContentText());
+        var respText = response.getContentText();
+        if (detectAndPauseOnQuotaExceeded(response.getResponseCode(), respText)) {
+          return syncedCount;
+        }
+        var resJson = JSON.parse(respText);
         if (resJson && resJson.success && (resJson.addedCount > 0 || resJson.isConfirmation || resJson.skippedCount > 0)) {
           syncedCount++;
           try { if (msg.isUnread()) msg.markRead(); } catch(mrErr) {}
@@ -572,7 +664,12 @@ function updateProcessedEmailLabelsInGmail() {
     muteHttpExceptions: true
   });
 
-  var resJson = JSON.parse(resp.getContentText());
+  var respText = resp.getContentText();
+  if (detectAndPauseOnQuotaExceeded(resp.getResponseCode(), respText)) {
+    return 0;
+  }
+
+  var resJson = JSON.parse(respText);
   if (!resJson || !resJson.success || !Array.isArray(resJson.items) || resJson.items.length === 0) {
     return 0;
   }
