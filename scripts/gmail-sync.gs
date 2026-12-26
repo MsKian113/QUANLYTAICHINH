@@ -232,11 +232,16 @@ function onOpen() {
       .addItem('📋 Chỉ đẩy Categories & Mẫu Thu Chi sang Vercel (db-kian)', 'syncKianCategoriesToVercel')
       .addItem('⚡ Đẩy toàn bộ dữ liệu sang Vercel (db-kian)', 'syncKianDataToVercel')
       .addSeparator()
-      .addItem('📧 Kích Hoạt Tự Động Bắt Mail 24/7 (Mỗi 15 phút)', 'enableAutomaticEmailSync')
+      .addItem('💾 Backup Dữ Liệu Từ Vercel Về Sheet Ngay', 'manualBackupFromVercelToSheet')
+      .addItem('🕒 Bật Tự Động Backup (3 ngày / 1 lần · 08:00 JST)', 'enableAutomatic3DayBackup')
+      .addItem('⏹ Tắt Tự Động Backup', 'disableAutomaticBackup')
+      .addSeparator()
+      .addItem('📧 Kích Hoạt Tự Động Bắt Mail (3 tiếng/lần · ngủ đêm)', 'enableAutomaticEmailSync')
       .addItem('🔄 Quét Tất Cả Mail Ngay Bây Giờ (Cả 2 loại)', 'manualSyncAllEmailsFromMenu')
       .addItem('📦 Chỉ Quét Mail Mua Hàng (MUAHANG)', 'manualSyncOrderEmailsFromMenu')
       .addItem('💳 Chỉ Quét Mail Ngân Hàng (NGANHANG)', 'manualSyncBankEmailsFromMenu')
       .addItem('🏷️ Đánh Dấu "Đã Lên Đơn" Vào Gmail (⭐ & Label)', 'manualUpdateProcessedEmailLabels')
+      .addItem('🔑 Mở Lại Quét Mail (Xóa Cờ Ngắt Neon)', 'clearQuotaPauseAndResume')
       .addItem('⏸ Tạm Dừng Tự Động Bắt Mail', 'disableAutomaticEmailSync')
       .addToUi();
   } catch (err) {}
@@ -1429,3 +1434,156 @@ function syncKianDataToVercel() {
   } catch(e) {}
   return resJson;
 }
+
+// ============================================================
+// BACKUP DỮ LIỆU KHẨN CẤP TỪ VERCEL/NEON VỀ GOOGLE SHEET (3 NGÀY / 1 LẦN)
+// Ghi vào các tab tiền tố "BK_" để KHÔNG ghi đè dữ liệu gốc khác trên Sheet.
+// ============================================================
+var BACKUP_INTERVAL_DAYS = 3;
+var BACKUP_HOUR_JST = 8; // 08:00 sáng JST (sau giờ ngủ đêm)
+
+function enableAutomatic3DayBackup() {
+  var ui = SpreadsheetApp.getUi();
+  try {
+    disableAutomaticBackup(true);
+    ScriptApp.newTrigger('runScheduledBackupIfDue')
+      .timeBased()
+      .everyDays(1)
+      .atHour(BACKUP_HOUR_JST)
+      .create();
+    ui.alert(
+      'Đã Bật Tự Động Backup',
+      '✅ Hệ thống sẽ tự kiểm tra lúc ' + BACKUP_HOUR_JST + ':00 JST hàng ngày và tự động kéo backup về các tab "BK_*" mỗi ' + BACKUP_INTERVAL_DAYS + ' ngày/1 lần.\n\n' +
+      '• Chỉ tốn khoảng 10 lượt gọi/tháng (gần như không ảnh hưởng hạn mức Neon).\n' +
+      '• Xem lịch sử & số dòng tại tab "BK_INFO".',
+      ui.ButtonSet.OK
+    );
+  } catch (err) {
+    ui.alert('Lỗi Kích Hoạt Backup', err.message, ui.ButtonSet.OK);
+  }
+}
+
+function disableAutomaticBackup(silent) {
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'runScheduledBackupIfDue') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  if (!silent) {
+    SpreadsheetApp.getUi().alert('Thông Báo', '⏹ Đã tắt tự động backup 3 ngày/1 lần.', SpreadsheetApp.getUi().ButtonSet.OK);
+  }
+}
+
+function runScheduledBackupIfDue() {
+  var props = PropertiesService.getScriptProperties();
+  var lastMs = parseInt(props.getProperty('LAST_VERCEL_BACKUP_MS') || '0', 10);
+  var intervalMs = BACKUP_INTERVAL_DAYS * 24 * 3600 * 1000;
+  var nowMs = Date.now();
+  // Trừ 2 giờ biên độ để không bị lệch do Apps Script chạy sớm/trễ vài phút
+  if (lastMs > 0 && (nowMs - lastMs) < (intervalMs - 2 * 3600 * 1000)) {
+    console.log('ℹ️ Chưa tới hạn backup 3 ngày (lần gần nhất: ' + new Date(lastMs).toISOString() + ').');
+    return { skipped: true };
+  }
+  return backupVercelDatabaseToSheets(true);
+}
+
+function manualBackupFromVercelToSheet() {
+  var res = backupVercelDatabaseToSheets(false);
+  var ui = SpreadsheetApp.getUi();
+  if (res && res.success) {
+    ui.alert(
+      'Backup Thành Công',
+      '✅ Đã backup toàn bộ dữ liệu từ Vercel/Neon về Google Sheet!\n\n' +
+      '• Thời điểm: ' + res.timestamp + '\n' +
+      '• Số bảng: ' + res.sheetCount + ' tab (tiền tố "BK_")\n' +
+      '• Tổng số dòng: ' + res.totalRows + ' dòng\n' +
+      '• Chi tiết xem ở tab "BK_INFO".',
+      ui.ButtonSet.OK
+    );
+  } else {
+    ui.alert('Backup Chưa Thành Công', '⚠️ ' + ((res && res.message) || 'Không thể kết nối Vercel/Neon.'), ui.ButtonSet.OK);
+  }
+}
+
+function backupVercelDatabaseToSheets(silent) {
+  var nowJstStr = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss') + ' JST';
+  var resp = UrlFetchApp.fetch(VERCEL_WEBHOOK_URL, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify({
+      action: 'exportFullDatabase',
+      apiKey: VERCEL_API_KEY,
+      args: [{ apiKey: VERCEL_API_KEY }]
+    }),
+    muteHttpExceptions: true
+  });
+
+  var httpCode = resp.getResponseCode();
+  var respText = resp.getContentText();
+  if (detectAndPauseOnQuotaExceeded(httpCode, respText)) {
+    return { success: false, message: 'Neon đang hết hạn mức (HTTP ' + httpCode + '). Đã ghi nhận và tạm dừng tự động.' };
+  }
+
+  var resJson = null;
+  try { resJson = JSON.parse(respText); } catch (e) {}
+  if (!resJson || !resJson.success || !resJson.sheets) {
+    var errMsg = (resJson && resJson.message) ? resJson.message : ('HTTP ' + httpCode + ' - dữ liệu trả về không hợp lệ.');
+    if (!silent) console.error('Backup failed:', errMsg);
+    return { success: false, message: errMsg };
+  }
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheetNames = Object.keys(resJson.sheets);
+  var summaryRows = [['Tên bảng (Sheet)', 'Số dòng', 'Cập nhật lúc']];
+  var writtenSheets = 0;
+  var totalRows = 0;
+
+  for (var i = 0; i < sheetNames.length; i++) {
+    var rawName = sheetNames[i];
+    var rows = resJson.sheets[rawName];
+    if (!Array.isArray(rows) || rows.length === 0) continue;
+
+    var tabName = ('BK_' + rawName).slice(0, 99);
+    var sh = ss.getSheetByName(tabName) || ss.insertSheet(tabName);
+    sh.clearContents();
+
+    var headers = Object.keys(rows[0]);
+    var matrix = [headers];
+    for (var r = 0; r < rows.length; r++) {
+      var obj = rows[r];
+      var line = new Array(headers.length);
+      for (var c = 0; c < headers.length; c++) {
+        var val = obj[headers[c]];
+        if (val === null || val === undefined) line[c] = '';
+        else if (typeof val === 'object') line[c] = JSON.stringify(val);
+        else line[c] = val;
+      }
+      matrix.push(line);
+    }
+
+    sh.getRange(1, 1, matrix.length, headers.length).setValues(matrix);
+    sh.setFrozenRows(1);
+    summaryRows.push([tabName, rows.length, nowJstStr]);
+    writtenSheets++;
+    totalRows += rows.length;
+  }
+
+  var infoSh = ss.getSheetByName('BK_INFO') || ss.insertSheet('BK_INFO');
+  infoSh.clearContents();
+  var infoHeader = [
+    ['BACKUP KHẨN CẤP TỪ VERCEL / NEON', ''],
+    ['Lần backup gần nhất', nowJstStr],
+    ['Số bảng đã lưu', writtenSheets],
+    ['Tổng số dòng dữ liệu', totalRows],
+    ['Chu kỳ tự động', 'Mỗi ' + BACKUP_INTERVAL_DAYS + ' ngày / 1 lần (' + BACKUP_HOUR_JST + ':00 JST)'],
+    ['', '']
+  ];
+  infoSh.getRange(1, 1, infoHeader.length, 2).setValues(infoHeader);
+  infoSh.getRange(infoHeader.length + 1, 1, summaryRows.length, 3).setValues(summaryRows);
+
+  PropertiesService.getScriptProperties().setProperty('LAST_VERCEL_BACKUP_MS', String(Date.now()));
+  console.log('✅ Backup hoàn tất: ' + writtenSheets + ' bảng, ' + totalRows + ' dòng (' + nowJstStr + ')');
+  return { success: true, timestamp: nowJstStr, sheetCount: writtenSheets, totalRows: totalRows };
+}
+
