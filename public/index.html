@@ -2482,6 +2482,9 @@
         <button type="button" id="btn-export-full-db" onclick="exportFullDatabaseToExcel(this)" class="w-full py-2.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs">
           <span>📥</span> <span>Xuất Database (.xlsx / Google Sheets)</span>
         </button>
+        <button type="button" id="btn-export-stien-db" onclick="exportFullDatabaseToExcel(this, 'STIEN_DATABASE_URL')" class="hidden w-full py-2.5 bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs">
+          <span>📥</span> <span>Xuất Database STien (.xlsx)</span>
+        </button>
         <button type="button" id="btn-toggle-view-mode" onclick="toggleDesktopViewMode()" class="hidden w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer">
           <span>📱</span> <span>Xem dạng Điện thoại (430px)</span>
         </button>
@@ -3244,9 +3247,14 @@ Ví dụ:
             </h4>
             <p class="text-[10.5px] text-slate-500 mt-0.5">Tải toàn bộ dữ liệu (15 sheet chuẩn cấu trúc) dạng file <code class="font-mono text-emerald-700 font-bold">.xlsx</code></p>
           </div>
-          <button type="button" onclick="exportFullDatabaseToExcel(this)" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-            <span>📥</span> <span>Xuất .xlsx</span>
-          </button>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" onclick="exportFullDatabaseToExcel(this)" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+              <span>📥</span> <span>Xuất .xlsx</span>
+            </button>
+            <button type="button" id="btn-setup-export-stien-db" onclick="exportFullDatabaseToExcel(this, 'STIEN_DATABASE_URL')" class="hidden px-2.5 py-2 bg-teal-600 hover:bg-teal-700 active:scale-95 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1 shrink-0 whitespace-nowrap">
+              <span>📥</span> <span>STien .xlsx</span>
+            </button>
+          </div>
         </div>
       </div>
 </div>
@@ -51458,6 +51466,10 @@ function renderDebtReportTableWithFilters() {
     const isAdmin = isCurrentUserAdmin(user);
     const adminBtnProfile = document.getElementById('btn-open-admin-users');
     if (adminBtnProfile) adminBtnProfile.classList.toggle('hidden', !isAdmin);
+    const exportStienBtnProfile = document.getElementById('btn-export-stien-db');
+    if (exportStienBtnProfile) exportStienBtnProfile.classList.toggle('hidden', !isAdmin);
+    const exportStienBtnSetup = document.getElementById('btn-setup-export-stien-db');
+    if (exportStienBtnSetup) exportStienBtnSetup.classList.toggle('hidden', !isAdmin);
     const adminSetupTab = document.getElementById('tab-setup-users');
     if (adminSetupTab) adminSetupTab.classList.toggle('hidden', !isAdmin);
     const adminSetupPanel = document.getElementById('setup-panel-users');
@@ -51651,20 +51663,25 @@ function renderDebtReportTableWithFilters() {
     });
   }
 
-  async function exportFullDatabaseToExcel(btnEl) {
+  async function exportFullDatabaseToExcel(btnEl, targetDb) {
     const origHtml = btnEl ? btnEl.innerHTML : '';
+    const isStienTarget = String(targetDb || '').toLowerCase().includes('stien');
     if (btnEl) {
       btnEl.disabled = true;
       btnEl.innerHTML = `<span class="animate-spin">⏳</span> <span>Đang chuẩn bị dữ liệu...</span>`;
     }
     try {
-      if (typeof showToast === 'function') showToast("⏳ Đang tải toàn bộ Database từ máy chủ...");
+      if (typeof showToast === 'function') {
+        showToast(isStienTarget ? "⏳ Đang tải toàn bộ Database STien từ máy chủ..." : "⏳ Đang tải toàn bộ Database từ máy chủ...");
+      }
       const XLSX = await loadSheetJsLib();
+      const reqPayload = targetDb ? { targetDb: String(targetDb).trim() } : undefined;
       const res = await new Promise((resolve, reject) => {
-        google.script.run
+        const runner = google.script.run
           .withSuccessHandler(resolve)
-          .withFailureHandler(reject)
-          .exportFullDatabase();
+          .withFailureHandler(reject);
+        if (reqPayload) runner.exportFullDatabase(reqPayload);
+        else runner.exportFullDatabase();
       });
 
       if (!res || !res.success || !res.sheets) {

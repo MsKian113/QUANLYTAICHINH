@@ -681,9 +681,14 @@ Ví dụ:
             </h4>
             <p class="text-[10.5px] text-slate-500 mt-0.5">Tải toàn bộ dữ liệu (15 sheet chuẩn cấu trúc) dạng file <code class="font-mono text-emerald-700 font-bold">.xlsx</code></p>
           </div>
-          <button type="button" onclick="exportFullDatabaseToExcel(this)" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-            <span>📥</span> <span>Xuất .xlsx</span>
-          </button>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" onclick="exportFullDatabaseToExcel(this)" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+              <span>📥</span> <span>Xuất .xlsx</span>
+            </button>
+            <button type="button" id="btn-setup-export-stien-db" onclick="exportFullDatabaseToExcel(this, 'STIEN_DATABASE_URL')" class="hidden px-2.5 py-2 bg-teal-600 hover:bg-teal-700 active:scale-95 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1 shrink-0 whitespace-nowrap">
+              <span>📥</span> <span>STien .xlsx</span>
+            </button>
+          </div>
         </div>
       </div>
 </div>

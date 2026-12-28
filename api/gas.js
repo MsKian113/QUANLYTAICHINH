@@ -17709,6 +17709,40 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           return res.status(401).json({ success: false, message: 'Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại!' });
         }
 
+        const defaultDbTarget = session && session.dbTarget
+          ? (String(session.dbTarget).toLowerCase().includes('stien') ? 'STIEN_DATABASE_URL' : 'KIAN_DATABASE_URL')
+          : 'KIAN_DATABASE_URL';
+        const rawReqTargetDb = String(expPayload.targetDb || expPayload.databaseTarget || body.targetDb || req.query?.targetDb || '').trim();
+        let resolvedDbTarget = defaultDbTarget;
+        if (rawReqTargetDb) {
+          if (rawReqTargetDb.toLowerCase().includes('stien')) {
+            resolvedDbTarget = 'STIEN_DATABASE_URL';
+          } else if (rawReqTargetDb.toLowerCase().includes('kian')) {
+            resolvedDbTarget = 'KIAN_DATABASE_URL';
+          }
+        }
+        const isCrossTenant = (resolvedDbTarget !== defaultDbTarget);
+        const isTargetKian = (resolvedDbTarget === 'KIAN_DATABASE_URL');
+
+        if (isCrossTenant && !isApiKeyAuth) {
+          const adminUser = await verifyAdminAccess(session, getMasterDb());
+          if (!adminUser) {
+            return res.status(403).json({ success: false, message: 'Chỉ tài khoản Admin mới có quyền xuất dữ liệu database khác!' });
+          }
+        }
+
+        let exportSql = sql;
+        if (isCrossTenant) {
+          try {
+            exportSql = getTargetDb(resolvedDbTarget);
+          } catch (dbErr) {
+            return res.status(200).json({
+              success: false,
+              message: `Chưa cấu hình kết nối database (${resolvedDbTarget}): ${dbErr.message || dbErr}`
+            });
+          }
+        }
+
         const safeQuery = async (fn) => {
           try { return await fn(); } catch (e) { return []; }
         };
@@ -17735,26 +17769,26 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           userRows,
           masterUserRows
         ] = await Promise.all([
-          safeQuery(() => sql`SELECT id, name, type, credit_limit, closing_date, due_date, initial_balance, total_increase, total_decrease, preorder, current_balance, settle_source, settle_source_id, debt, status, card_number, card_exp, card_cvv, stmt_file_headers, stmt_paste_headers, is_hidden, is_deleted FROM wallets ORDER BY id ASC`),
-          safeQuery(() => sql`SELECT id, date, shop, shop_id, warehouse, warehouse_id, product_name, quantity, unit_price, total_amount, wallet_id, wallet_name, status, note, inventory_remaining, account, account_id, statement_date, cogs, order_status, is_deleted FROM business_orders ORDER BY date DESC, id DESC`),
-          safeQuery(() => sql`SELECT id, date, product_name, warehouse, warehouse_id, quantity, unit_price, total_amount, wallet_id, wallet_name, status, note, cogs, order_status, is_deleted FROM sales_orders ORDER BY date DESC, id DESC`),
-          safeQuery(() => sql`SELECT id, date, type, hu_id, hu, content, amount, wallet_id, wallet_name, is_fixed, note, status, statement_date FROM family_transactions ORDER BY date DESC, id DESC`),
-          safeQuery(() => sql`SELECT id, date, name, partner_id, type, content, amount, wallet_id, wallet_name, note, remaining_debt, status FROM debts ORDER BY date DESC, id DESC`),
-          safeQuery(() => sql`SELECT id, wallet_id, wallet_name, transaction_date, amount, direction, effect_type, source_module, order_id, event_type, idempotency_key, status, note, statement_date, checkpoint_ref, balance_after FROM wallet_ledger ORDER BY transaction_date DESC, id DESC`),
-          safeQuery(() => sql`SELECT id, transfer_date, order_id, product_name, from_warehouse, from_warehouse_id, to_warehouse, to_warehouse_id, quantity, created_by, note FROM stock_transfers ORDER BY transfer_date DESC, id DESC`),
-          safeQuery(() => sql`SELECT id, type, name, is_hidden FROM categories ORDER BY type ASC, id ASC`),
-          safeQuery(() => sql`SELECT id, content_template, auto_hu_id, auto_hu_name, auto_wallet_id, auto_wallet_name, is_hidden FROM family_templates ORDER BY id ASC`),
-          safeQuery(() => sql`SELECT id, name, category, current_qty, min_qty FROM supplies ORDER BY sort_order ASC, id ASC`),
-          safeQuery(() => sql`SELECT year, month, invest_amount, giaoduc_amount, pct_thietyeu, pct_tietkiem, pct_giaoduc, pct_giaitri, pct_chodi, raw_config FROM jar_configs ORDER BY year DESC, month ASC`),
-          safeQuery(() => sql`SELECT id, wallet_id, wallet_name, checkpoint_date, checkpoint_balance FROM wallet_checkpoints ORDER BY checkpoint_date DESC, id DESC`),
-          safeQuery(() => sql`SELECT batch_id, wallet_id, wallet_name, reconciled_at, reconciled_by, bank_signature, app_tx_id, match_type, status, bank_date, bank_amount, app_date, app_amount, notes FROM bank_reconciliations ORDER BY reconciled_at DESC, id DESC`),
-          safeQuery(() => sql`SELECT family_id, family_name, member_id, member_name, member_type, weight, is_me, is_rep FROM split_families ORDER BY sort_order ASC, id ASC`),
-          safeQuery(() => sql`SELECT id, name, category, currency, status, created_at, note, members FROM split_groups ORDER BY created_at DESC`),
-          safeQuery(() => sql`SELECT id, group_id, date, description, amount, payer_id, payer_name, wallet_id, wallet_name, split_type, round_unit, status, participants, settlements FROM split_expenses ORDER BY date DESC, id DESC`),
-          safeQuery(() => sql`SELECT id, wallet_id, wallet_name, date, ymd, amount, type, note, sig, status, target_module, target_id, created_at FROM temp_transactions ORDER BY created_at DESC, id DESC`),
-          (session ? safeQuery(() => sql`SELECT id, card_name, card_number_masked, card_type, bank_name, statement_date, payment_due_date, created_at FROM card_security ORDER BY id ASC`) : Promise.resolve([])),
-          (session ? safeQuery(() => sql`SELECT id, username, display_name, role, created_at FROM users ORDER BY id ASC`) : Promise.resolve([])),
-          (session ? safeQuery(() => sql`SELECT id, user_id, username, display_name, database_target, role, status, features, created_at, last_login_at FROM master_users ORDER BY id ASC`) : Promise.resolve([]))
+          safeQuery(() => exportSql`SELECT id, name, type, credit_limit, closing_date, due_date, initial_balance, total_increase, total_decrease, preorder, current_balance, settle_source, settle_source_id, debt, status, card_number, card_exp, card_cvv, stmt_file_headers, stmt_paste_headers, is_hidden, is_deleted FROM wallets ORDER BY id ASC`),
+          safeQuery(() => exportSql`SELECT id, date, shop, shop_id, warehouse, warehouse_id, product_name, quantity, unit_price, total_amount, wallet_id, wallet_name, status, note, inventory_remaining, account, account_id, statement_date, cogs, order_status, is_deleted FROM business_orders ORDER BY date DESC, id DESC`),
+          safeQuery(() => exportSql`SELECT id, date, product_name, warehouse, warehouse_id, quantity, unit_price, total_amount, wallet_id, wallet_name, status, note, cogs, order_status, is_deleted FROM sales_orders ORDER BY date DESC, id DESC`),
+          safeQuery(() => exportSql`SELECT id, date, type, hu_id, hu, content, amount, wallet_id, wallet_name, is_fixed, note, status, statement_date FROM family_transactions ORDER BY date DESC, id DESC`),
+          safeQuery(() => exportSql`SELECT id, date, name, partner_id, type, content, amount, wallet_id, wallet_name, note, remaining_debt, status FROM debts ORDER BY date DESC, id DESC`),
+          safeQuery(() => exportSql`SELECT id, wallet_id, wallet_name, transaction_date, amount, direction, effect_type, source_module, order_id, event_type, idempotency_key, status, note, statement_date, checkpoint_ref, balance_after FROM wallet_ledger ORDER BY transaction_date DESC, id DESC`),
+          safeQuery(() => exportSql`SELECT id, transfer_date, order_id, product_name, from_warehouse, from_warehouse_id, to_warehouse, to_warehouse_id, quantity, created_by, note FROM stock_transfers ORDER BY transfer_date DESC, id DESC`),
+          safeQuery(() => exportSql`SELECT id, type, name, is_hidden FROM categories ORDER BY type ASC, id ASC`),
+          safeQuery(() => exportSql`SELECT id, content_template, auto_hu_id, auto_hu_name, auto_wallet_id, auto_wallet_name, is_hidden FROM family_templates ORDER BY id ASC`),
+          safeQuery(() => exportSql`SELECT id, name, category, current_qty, min_qty FROM supplies ORDER BY sort_order ASC, id ASC`),
+          safeQuery(() => exportSql`SELECT year, month, invest_amount, giaoduc_amount, pct_thietyeu, pct_tietkiem, pct_giaoduc, pct_giaitri, pct_chodi, raw_config FROM jar_configs ORDER BY year DESC, month ASC`),
+          safeQuery(() => exportSql`SELECT id, wallet_id, wallet_name, checkpoint_date, checkpoint_balance FROM wallet_checkpoints ORDER BY checkpoint_date DESC, id DESC`),
+          safeQuery(() => exportSql`SELECT batch_id, wallet_id, wallet_name, reconciled_at, reconciled_by, bank_signature, app_tx_id, match_type, status, bank_date, bank_amount, app_date, app_amount, notes FROM bank_reconciliations ORDER BY reconciled_at DESC, id DESC`),
+          safeQuery(() => exportSql`SELECT family_id, family_name, member_id, member_name, member_type, weight, is_me, is_rep FROM split_families ORDER BY sort_order ASC, id ASC`),
+          safeQuery(() => exportSql`SELECT id, name, category, currency, status, created_at, note, members FROM split_groups ORDER BY created_at DESC`),
+          safeQuery(() => exportSql`SELECT id, group_id, date, description, amount, payer_id, payer_name, wallet_id, wallet_name, split_type, round_unit, status, participants, settlements FROM split_expenses ORDER BY date DESC, id DESC`),
+          safeQuery(() => exportSql`SELECT id, wallet_id, wallet_name, date, ymd, amount, type, note, sig, status, target_module, target_id, created_at FROM temp_transactions ORDER BY created_at DESC, id DESC`),
+          (session ? safeQuery(() => exportSql`SELECT id, card_name, card_number_masked, card_type, bank_name, statement_date, payment_due_date, created_at FROM card_security ORDER BY id ASC`) : Promise.resolve([])),
+          (session ? safeQuery(() => exportSql`SELECT id, username, display_name, role, created_at FROM users ORDER BY id ASC`) : Promise.resolve([])),
+          (session && isTargetKian ? safeQuery(() => getMasterDb()`SELECT id, user_id, username, display_name, database_target, role, status, features, created_at, last_login_at FROM master_users ORDER BY id ASC`) : Promise.resolve([]))
         ]);
 
         const toNum = (v) => (v === null || v === undefined || v === '') ? 0 : Number(v);
@@ -18066,7 +18100,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
 
         return res.status(200).json({
           success: true,
-          tenant: isKian ? 'kian' : 'stien',
+          tenant: isTargetKian ? 'kian' : 'stien',
+          databaseTarget: resolvedDbTarget,
           exportedAt: new Date().toISOString(),
           sheets
         });
