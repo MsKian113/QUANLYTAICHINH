@@ -230,8 +230,6 @@ function onOpen() {
     SpreadsheetApp.getUi()
       .createMenu('🚀 Vercel Cloud')
       .addItem('💾 Backup Về Sheet Ngay', 'manualBackupFromVercelToSheet')
-      .addItem('💾 Backup STien (File Sheet Riêng)', 'manualBackupStienFromVercelToSheet')
-      .addItem('🔗 Cấu Hình File Sheet Backup STien', 'configureStienBackupSpreadsheet')
       .addItem('🕒 Bật Tự Động Backup (3 ngày/lần · 08:00 JST)', 'enableAutomatic3DayBackup')
       .addItem('⏹ Tắt Tự Động Backup', 'disableAutomaticBackup')
       .addSeparator()
@@ -1437,68 +1435,6 @@ function syncKianDataToVercel() {
 // ============================================================
 var BACKUP_INTERVAL_DAYS = 3;
 var BACKUP_HOUR_JST = 8; // 08:00 sáng JST (sau giờ ngủ đêm)
-var STIEN_BACKUP_SPREADSHEET_ID = ''; // Tùy chọn: dán ID hoặc link Google Sheet riêng của STien (hoặc dùng menu "Cấu Hình File Sheet Backup STien")
-
-function extractSpreadsheetId(rawInput) {
-  var s = String(rawInput || '').trim();
-  if (!s) return '';
-  var m = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-  if (m && m[1]) return m[1];
-  return s;
-}
-
-function getStienBackupSpreadsheet(createIfMissing) {
-  var props = PropertiesService.getScriptProperties();
-  var configuredId = extractSpreadsheetId(STIEN_BACKUP_SPREADSHEET_ID || props.getProperty('STIEN_BACKUP_SPREADSHEET_ID') || '');
-  if (configuredId) {
-    try {
-      return SpreadsheetApp.openById(configuredId);
-    } catch (err) {
-      throw new Error('Không mở được file Google Sheet backup STien (ID: ' + configuredId + '). Kiểm tra quyền truy cập hoặc cấu hình lại ID.');
-    }
-  }
-  if (!createIfMissing) return null;
-  var newSs = SpreadsheetApp.create('BACKUP_DB_STIEN');
-  props.setProperty('STIEN_BACKUP_SPREADSHEET_ID', newSs.getId());
-  console.log('🆕 Đã tự tạo file Google Sheet backup riêng cho STien: ' + newSs.getUrl());
-  return newSs;
-}
-
-function configureStienBackupSpreadsheet() {
-  var ui = SpreadsheetApp.getUi();
-  var props = PropertiesService.getScriptProperties();
-  var currentId = extractSpreadsheetId(STIEN_BACKUP_SPREADSHEET_ID || props.getProperty('STIEN_BACKUP_SPREADSHEET_ID') || '');
-  var promptMsg =
-    'Dán link hoặc ID của file Google Sheet RIÊNG để lưu backup database STien.\n' +
-    '• Để trống rồi bấm OK để xóa cấu hình (lần backup tới sẽ tự tạo file "BACKUP_DB_STIEN" mới).\n' +
-    (currentId ? ('\nID hiện tại: ' + currentId) : '\nHiện chưa cấu hình (sẽ tự tạo file mới khi chạy backup STien).');
-  var resp = ui.prompt('Cấu Hình File Sheet Backup STien', promptMsg, ui.ButtonSet.OK_CANCEL);
-  if (resp.getSelectedButton() !== ui.Button.OK) return;
-
-  var rawVal = String(resp.getResponseText() || '').trim();
-  if (!rawVal) {
-    props.deleteProperty('STIEN_BACKUP_SPREADSHEET_ID');
-    ui.alert('Đã Xóa Cấu Hình', 'Lần backup STien tiếp theo sẽ tự tạo một file Google Sheet riêng mới tên "BACKUP_DB_STIEN".', ui.ButtonSet.OK);
-    return;
-  }
-
-  var parsedId = extractSpreadsheetId(rawVal);
-  try {
-    var targetSs = SpreadsheetApp.openById(parsedId);
-    if (targetSs.getId() === SpreadsheetApp.getActiveSpreadsheet().getId()) {
-      ui.alert('Không Hợp Lệ', '⚠️ Bạn đang dán ID của chính file Kian hiện tại. Vui lòng chọn một file Google Sheet khác để tách riêng 2 file!', ui.ButtonSet.OK);
-      return;
-    }
-    props.setProperty('STIEN_BACKUP_SPREADSHEET_ID', parsedId);
-    ui.alert(
-      'Đã Lưu Cấu Hình',
-      '✅ Đã kết nối file backup STien:\n' + targetSs.getName() + '\n' + targetSs.getUrl(),
-      ui.ButtonSet.OK
-    );
-  } catch (err) {
-    ui.alert('Lỗi Kết Nối', '❌ Không mở được file Sheet này: ' + (err && err.message ? err.message : err), ui.ButtonSet.OK);
-  }
-}
 
 function enableAutomatic3DayBackup() {
   var ui = SpreadsheetApp.getUi();
@@ -1543,23 +1479,16 @@ function runScheduledBackupIfDue() {
     console.log('ℹ️ Chưa tới hạn backup 3 ngày (lần gần nhất: ' + new Date(lastMs).toISOString() + ').');
     return { skipped: true };
   }
-  var kianRes = backupVercelDatabaseToSheets(true, 'KIAN_DATABASE_URL');
-  var stienRes = null;
-  try {
-    stienRes = backupVercelDatabaseToSheets(true, 'STIEN_DATABASE_URL');
-  } catch (err) {
-    console.warn('⚠️ Backup tự động STien lỗi:', err && err.message ? err.message : err);
-  }
-  return { kian: kianRes, stien: stienRes };
+  return backupVercelDatabaseToSheets(true);
 }
 
 function manualBackupFromVercelToSheet() {
-  var res = backupVercelDatabaseToSheets(false, 'KIAN_DATABASE_URL');
+  var res = backupVercelDatabaseToSheets(false);
   var ui = SpreadsheetApp.getUi();
   if (res && res.success) {
     ui.alert(
       'Backup Thành Công',
-      '✅ Đã backup toàn bộ dữ liệu Kian từ Vercel/Neon về Google Sheet!\n\n' +
+      '✅ Đã backup toàn bộ dữ liệu từ Vercel/Neon về Google Sheet!\n\n' +
       '• Thời điểm: ' + res.timestamp + '\n' +
       '• Số bảng: ' + res.sheetCount + ' tab (tiền tố "BK_")\n' +
       '• Tổng số dòng: ' + res.totalRows + ' dòng\n' +
@@ -1571,53 +1500,7 @@ function manualBackupFromVercelToSheet() {
   }
 }
 
-function manualBackupStienFromVercelToSheet() {
-  var ui = SpreadsheetApp.getUi();
-  var res = backupVercelDatabaseToSheets(false, 'STIEN_DATABASE_URL');
-  if (res && res.success) {
-    ui.alert(
-      'Backup STien Thành Công',
-      '✅ Đã backup toàn bộ dữ liệu STien vào file Google Sheet RIÊNG!\n\n' +
-      '• File: ' + (res.spreadsheetName || 'BACKUP_DB_STIEN') + '\n' +
-      '• Link: ' + (res.spreadsheetUrl || '') + '\n' +
-      '• Thời điểm: ' + res.timestamp + '\n' +
-      '• Số bảng: ' + res.sheetCount + ' tab (tiền tố "' + (res.tabPrefix || 'BK_') + '")\n' +
-      '• Tổng số dòng: ' + res.totalRows + ' dòng\n' +
-      '• Chi tiết xem ở tab "' + (res.infoTabName || 'BK_INFO') + '".',
-      ui.ButtonSet.OK
-    );
-  } else {
-    ui.alert('Backup STien Chưa Thành Công', '⚠️ ' + ((res && res.message) || 'Không thể kết nối database STien trên Vercel/Neon.'), ui.ButtonSet.OK);
-  }
-}
-
-function backupVercelDatabaseToSheets(silent, targetDb) {
-  var isStien = String(targetDb || '').toLowerCase().indexOf('stien') !== -1;
-  var resolvedTargetDb = isStien ? 'STIEN_DATABASE_URL' : 'KIAN_DATABASE_URL';
-  var labelTitle = isStien ? 'STIEN' : 'KIAN';
-  var activeSs = SpreadsheetApp.getActiveSpreadsheet();
-  var ss = activeSs;
-  var createdFreshStienSs = false;
-  var defaultSheetsBefore = [];
-
-  if (isStien) {
-    var existedId = extractSpreadsheetId(STIEN_BACKUP_SPREADSHEET_ID || PropertiesService.getScriptProperties().getProperty('STIEN_BACKUP_SPREADSHEET_ID') || '');
-    try {
-      ss = getStienBackupSpreadsheet(true);
-      if (!existedId) {
-        createdFreshStienSs = true;
-        defaultSheetsBefore = ss.getSheets();
-      }
-    } catch (ssErr) {
-      var ssMsg = ssErr && ssErr.message ? ssErr.message : String(ssErr);
-      if (!silent) console.error('Backup STIEN spreadsheet error:', ssMsg);
-      return { success: false, message: ssMsg };
-    }
-  }
-
-  var sameAsActive = isStien && (ss.getId() === activeSs.getId());
-  var tabPrefix = sameAsActive ? 'BK_STIEN_' : 'BK_';
-  var infoTabName = sameAsActive ? 'BK_STIEN_INFO' : 'BK_INFO';
+function backupVercelDatabaseToSheets(silent) {
   var nowJstStr = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss') + ' JST';
   var resp = UrlFetchApp.fetch(VERCEL_WEBHOOK_URL, {
     method: 'post',
@@ -1625,8 +1508,7 @@ function backupVercelDatabaseToSheets(silent, targetDb) {
     payload: JSON.stringify({
       action: 'exportFullDatabase',
       apiKey: VERCEL_API_KEY,
-      targetDb: resolvedTargetDb,
-      args: [{ apiKey: VERCEL_API_KEY, targetDb: resolvedTargetDb }]
+      args: [{ apiKey: VERCEL_API_KEY }]
     }),
     muteHttpExceptions: true
   });
@@ -1641,10 +1523,11 @@ function backupVercelDatabaseToSheets(silent, targetDb) {
   try { resJson = JSON.parse(respText); } catch (e) {}
   if (!resJson || !resJson.success || !resJson.sheets) {
     var errMsg = (resJson && resJson.message) ? resJson.message : ('HTTP ' + httpCode + ' - dữ liệu trả về không hợp lệ.');
-    if (!silent) console.error('Backup ' + labelTitle + ' failed:', errMsg);
+    if (!silent) console.error('Backup failed:', errMsg);
     return { success: false, message: errMsg };
   }
 
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheetNames = Object.keys(resJson.sheets);
   var summaryRows = [['Tên bảng (Sheet)', 'Số dòng', 'Cập nhật lúc']];
   var writtenSheets = 0;
@@ -1655,7 +1538,7 @@ function backupVercelDatabaseToSheets(silent, targetDb) {
     var rows = resJson.sheets[rawName];
     if (!Array.isArray(rows) || rows.length === 0) continue;
 
-    var tabName = (tabPrefix + rawName).slice(0, 99);
+    var tabName = ('BK_' + rawName).slice(0, 99);
     var sh = ss.getSheetByName(tabName) || ss.insertSheet(tabName);
     sh.clearContents();
 
@@ -1680,12 +1563,10 @@ function backupVercelDatabaseToSheets(silent, targetDb) {
     totalRows += rows.length;
   }
 
-  var infoSh = ss.getSheetByName(infoTabName) || ss.insertSheet(infoTabName);
+  var infoSh = ss.getSheetByName('BK_INFO') || ss.insertSheet('BK_INFO');
   infoSh.clearContents();
   var infoHeader = [
-    ['BACKUP KHẨN CẤP TỪ VERCEL / NEON (' + labelTitle + ')', ''],
-    ['Database', resolvedTargetDb],
-    ['File Sheet', ss.getName()],
+    ['BACKUP KHẨN CẤP TỪ VERCEL / NEON', ''],
     ['Lần backup gần nhất', nowJstStr],
     ['Số bảng đã lưu', writtenSheets],
     ['Tổng số dòng dữ liệu', totalRows],
@@ -1695,27 +1576,8 @@ function backupVercelDatabaseToSheets(silent, targetDb) {
   infoSh.getRange(1, 1, infoHeader.length, 2).setValues(infoHeader);
   infoSh.getRange(infoHeader.length + 1, 1, summaryRows.length, 3).setValues(summaryRows);
 
-  if (createdFreshStienSs && defaultSheetsBefore.length > 0) {
-    for (var d = 0; d < defaultSheetsBefore.length; d++) {
-      try {
-        if (ss.getSheets().length > 1) ss.deleteSheet(defaultSheetsBefore[d]);
-      } catch (delErr) {}
-    }
-  }
-
-  PropertiesService.getScriptProperties().setProperty(isStien ? 'LAST_VERCEL_BACKUP_STIEN_MS' : 'LAST_VERCEL_BACKUP_MS', String(Date.now()));
-  console.log('✅ Backup ' + labelTitle + ' hoàn tất (' + ss.getUrl() + '): ' + writtenSheets + ' bảng, ' + totalRows + ' dòng (' + nowJstStr + ')');
-  return {
-    success: true,
-    tenant: labelTitle.toLowerCase(),
-    spreadsheetId: ss.getId(),
-    spreadsheetName: ss.getName(),
-    spreadsheetUrl: ss.getUrl(),
-    tabPrefix: tabPrefix,
-    infoTabName: infoTabName,
-    timestamp: nowJstStr,
-    sheetCount: writtenSheets,
-    totalRows: totalRows
-  };
+  PropertiesService.getScriptProperties().setProperty('LAST_VERCEL_BACKUP_MS', String(Date.now()));
+  console.log('✅ Backup hoàn tất: ' + writtenSheets + ' bảng, ' + totalRows + ' dòng (' + nowJstStr + ')');
+  return { success: true, timestamp: nowJstStr, sheetCount: writtenSheets, totalRows: totalRows };
 }
 
