@@ -41109,27 +41109,59 @@ function renderDebtReportTableWithFilters() {
   }
   window.t4_recRunAIParse = t4_recRunAIParse;
 
-  function t4_recGetAppDebtsForPartner() {
-      const list = Array.isArray(window.CURRENT_REPORT_INCLUDED_ITEMS) ? window.CURRENT_REPORT_INCLUDED_ITEMS : [];
-      return list.map(d => {
-          const isThu = t4_recIsThuItem(d);
-          const isDone = isDebtDone(d);
-          const amt = Math.abs(Math.round(Number(isDone ? (d.tongNo || d.daTra || d.amount || 0) : (d.duNo ?? d.tongNo ?? d.amount ?? 0))));
-          return {
-              id: d.id,
-              date: d.ngay || '',
-              dateMs: t4_recParseDateMs(d.ngay),
-              description: d.noidung || '(Không có nội dung)',
-              amount: amt,
-              direction: isThu ? 'THU' : 'TRA',
-              isDone,
-              raw: d
-          };
-      }).filter(d => d.amount > 0);
+  function t4_recNormalizeDebtRow(d) {
+      const isThu = t4_recIsThuItem(d);
+      const isDone = isDebtDone(d);
+      const origAmt = Math.abs(Math.round(Number(d.tongNo ?? d.amount ?? 0)));
+      const paidAmt = Math.abs(Math.round(Number(d.daTra ?? 0)));
+      const remAmt = Math.abs(Math.round(Number(d.duNo ?? d.remaining_debt ?? (origAmt > 0 ? Math.max(0, origAmt - paidAmt) : 0))));
+      const amt = isDone ? (origAmt || paidAmt || remAmt) : (remAmt > 0 ? remAmt : origAmt);
+      return {
+          id: String(d.id ?? ''),
+          date: d.ngay || '',
+          dateMs: t4_recParseDateMs(d.ngay),
+          description: d.noidung || '(Không có nội dung)',
+          amount: amt,
+          origAmount: origAmt,
+          paidAmount: paidAmt,
+          direction: isThu ? 'THU' : 'TRA',
+          isDone,
+          raw: d
+      };
   }
 
-  function t4_recScorePair(imgIt, appIt) {
-      let score = 100;
+  function t4_recGetAppDebtsForPartner() {
+      const list = Array.isArray(window.CURRENT_REPORT_INCLUDED_ITEMS) ? window.CURRENT_REPORT_INCLUDED_ITEMS : [];
+      return list.map(t4_recNormalizeDebtRow).filter(d => d.amount > 0 || d.origAmount > 0);
+  }
+
+  function t4_recGetOtherAppDebtsForPartner(partnerName, activeIds) {
+      if (!partnerName) return [];
+      const pLow = String(partnerName).trim().toLowerCase();
+      const all = (Array.isArray(window.TAB4_ALL_DEBTS) && window.TAB4_ALL_DEBTS.length > 0)
+          ? window.TAB4_ALL_DEBTS
+          : (Array.isArray(window.TAB4_DEBTS) ? window.TAB4_DEBTS : []);
+      const seen = new Set(activeIds || []);
+      const out = [];
+      all.forEach(d => {
+          const idStr = String(d.id ?? '');
+          if (idStr && seen.has(idStr)) return;
+          if (String(d.ten || d.name || '').trim().toLowerCase() !== pLow) return;
+          const row = t4_recNormalizeDebtRow(d);
+          if (row.amount > 0 || row.origAmount > 0) out.push(row);
+      });
+      return out;
+  }
+
+  function t4_recItemMatchesAmt(appIt, targetAmt) {
+      if (!appIt || targetAmt <= 0) return null;
+      if (appIt.amount === targetAmt) return 'CURRENT';
+      if (appIt.origAmount > 0 && appIt.origAmount === targetAmt) return 'ORIG';
+      return null;
+  }
+
+  function t4_recScorePair(imgIt, appIt, amtKind) {
+      let score = amtKind === 'ORIG' ? 92 : 100;
       const imgMs = t4_recParseDateMs(imgIt.date);
       if (imgMs > 0 && appIt.dateMs > 0) {
           const diffDays = Math.abs(imgMs - appIt.dateMs) / 86400000;
@@ -41148,54 +41180,180 @@ function renderDebtReportTableWithFilters() {
       return score;
   }
 
-  function t4_recComputeMatches(imgItems, appItems) {
+  function t4_recFindSubsetSum(pool, targetAmt, anchorDateMs, maxK = 4) {
+      if (!Array.isArray(pool) || pool.length < 2 || targetAmt <= 0) return null;
+      const ranked = pool
+          .filter(it => it.amount > 0 && it.amount < targetAmt)
+          .map(it => {
+              const ms = it.dateMs !== undefined ? it.dateMs : t4_recParseDateMs(it.date);
+              const diff = (anchorDateMs > 0 && ms > 0) ? Math.abs(ms - anchorDateMs) : 9e15;
+              return { it, diff };
+          })
+          .sort((a, b) => (a.diff - b.diff) || (b.it.amount - a.it.amount))
+          .slice(0, 18)
+          .map(x => x.it);
+
+      if (ranked.length < 2) return null;
+
+      let nodes = 0;
+      const MAX_NODES = 1200;
+      for (let targetLen = 2; targetLen <= Math.min(maxK, ranked.length); targetLen++) {
+          const picked = [];
+          const dfs = (startIdx, remSum) => {
+              if (++nodes > MAX_NODES) return false;
+              if (picked.length === targetLen) return remSum === 0;
+              if (remSum <= 0) return false;
+              const need = targetLen - picked.length;
+              for (let i = startIdx; i <= ranked.length - need; i++) {
+                  const v = ranked[i].amount;
+                  if (v > remSum) continue;
+                  picked.push(ranked[i]);
+                  if (dfs(i + 1, remSum - v)) return true;
+                  picked.pop();
+              }
+              return false;
+          };
+          if (dfs(0, targetAmt)) return picked.slice();
+      }
+      return null;
+  }
+
+  function t4_recComputeMatches(imgItems, appItems, otherAppItems) {
       const usedAppIds = new Set();
+      const usedImgIds = new Set();
       const matched = [];
       const dirMismatched = [];
       const missingInApp = [];
 
-      // Pass 1: Khớp đúng số tiền + đúng chiều (THU/TRA)
-      const unmatchedImgPass1 = [];
+      // Pass 1: Khớp 1-1 đúng số tiền (còn nợ hoặc số tiền gốc) + đúng chiều (THU/TRA)
       imgItems.forEach(imgIt => {
           let bestIdx = -1;
           let bestScore = -9999;
+          let bestKind = null;
           appItems.forEach((appIt, idx) => {
               if (usedAppIds.has(appIt.id)) return;
-              if (appIt.amount === imgIt.amount && appIt.direction === imgIt.direction) {
-                  const sc = t4_recScorePair(imgIt, appIt);
-                  if (sc > bestScore) {
-                      bestScore = sc;
-                      bestIdx = idx;
-                  }
+              if (appIt.direction !== imgIt.direction) return;
+              const kind = t4_recItemMatchesAmt(appIt, imgIt.amount);
+              if (!kind) return;
+              const sc = t4_recScorePair(imgIt, appIt, kind);
+              if (sc > bestScore) {
+                  bestScore = sc;
+                  bestIdx = idx;
+                  bestKind = kind;
               }
           });
           if (bestIdx >= 0) {
               usedAppIds.add(appItems[bestIdx].id);
-              matched.push({ img: imgIt, app: appItems[bestIdx] });
-          } else {
-              unmatchedImgPass1.push(imgIt);
+              usedImgIds.add(imgIt.id);
+              matched.push({
+                  matchType: 'EXACT',
+                  matchedByOrig: bestKind === 'ORIG',
+                  img: imgIt,
+                  app: appItems[bestIdx],
+                  imgs: [imgIt],
+                  apps: [appItems[bestIdx]],
+                  amount: imgIt.amount,
+                  direction: imgIt.direction
+              });
           }
       });
 
-      // Pass 2: Khớp số tiền nhưng ngược chiều THU <-> TRA
-      unmatchedImgPass1.forEach(imgIt => {
+      // Pass 2A: Gom nhiều dòng sổ (2..4) = 1 dòng ảnh (cùng chiều THU/TRA)
+      imgItems.forEach(imgIt => {
+          if (usedImgIds.has(imgIt.id)) return;
+          const pool = appItems.filter(a => !usedAppIds.has(a.id) && a.direction === imgIt.direction);
+          const subset = t4_recFindSubsetSum(pool, imgIt.amount, t4_recParseDateMs(imgIt.date), 4);
+          if (subset && subset.length >= 2) {
+              usedImgIds.add(imgIt.id);
+              subset.forEach(a => usedAppIds.add(a.id));
+              matched.push({
+                  matchType: 'GROUP_APP',
+                  matchedByOrig: false,
+                  img: imgIt,
+                  app: subset[0],
+                  imgs: [imgIt],
+                  apps: subset,
+                  amount: imgIt.amount,
+                  direction: imgIt.direction
+              });
+          }
+      });
+
+      // Pass 2B: Gom nhiều dòng ảnh (2..4) = 1 dòng sổ (cùng chiều THU/TRA)
+      appItems.forEach(appIt => {
+          if (usedAppIds.has(appIt.id)) return;
+          const pool = imgItems.filter(im => !usedImgIds.has(im.id) && im.direction === appIt.direction);
+          const targetAmt = appIt.amount > 0 ? appIt.amount : appIt.origAmount;
+          let subset = t4_recFindSubsetSum(pool, targetAmt, appIt.dateMs, 4);
+          let byOrig = false;
+          if (!subset && appIt.origAmount > 0 && appIt.origAmount !== targetAmt) {
+              subset = t4_recFindSubsetSum(pool, appIt.origAmount, appIt.dateMs, 4);
+              byOrig = Boolean(subset);
+          }
+          if (subset && subset.length >= 2) {
+              usedAppIds.add(appIt.id);
+              subset.forEach(im => usedImgIds.add(im.id));
+              const usedAmt = byOrig ? appIt.origAmount : targetAmt;
+              matched.push({
+                  matchType: 'GROUP_IMG',
+                  matchedByOrig: byOrig,
+                  img: subset[0],
+                  app: appIt,
+                  imgs: subset,
+                  apps: [appIt],
+                  amount: usedAmt,
+                  direction: appIt.direction
+              });
+          }
+      });
+
+      // Pass 3: Khớp 1-1 số tiền (còn nợ hoặc số gốc) nhưng ngược chiều THU <-> TRA
+      imgItems.forEach(imgIt => {
+          if (usedImgIds.has(imgIt.id)) return;
           let bestIdx = -1;
           let bestScore = -9999;
           appItems.forEach((appIt, idx) => {
               if (usedAppIds.has(appIt.id)) return;
-              if (appIt.amount === imgIt.amount && appIt.direction !== imgIt.direction) {
-                  const sc = t4_recScorePair(imgIt, appIt);
-                  if (sc > bestScore) {
-                      bestScore = sc;
-                      bestIdx = idx;
-                  }
+              if (appIt.direction === imgIt.direction) return;
+              const kind = t4_recItemMatchesAmt(appIt, imgIt.amount);
+              if (!kind) return;
+              const sc = t4_recScorePair(imgIt, appIt, kind);
+              if (sc > bestScore) {
+                  bestScore = sc;
+                  bestIdx = idx;
               }
           });
           if (bestIdx >= 0) {
               usedAppIds.add(appItems[bestIdx].id);
+              usedImgIds.add(imgIt.id);
               dirMismatched.push({ img: imgIt, app: appItems[bestIdx] });
           } else {
               missingInApp.push(imgIt);
+          }
+      });
+
+      // Pass 4: Kiểm tra khoản "Thiếu sổ mình" có thực ra ĐÃ NHẬP nhưng đang bị ẩn bởi bộ lọc phía trên (Đã TT / Nợ tồn / Ngoài kỳ) hay không
+      const otherPool = Array.isArray(otherAppItems) ? otherAppItems : [];
+      const usedOtherIds = new Set();
+      missingInApp.forEach(imgIt => {
+          imgIt.possibleExisting = null;
+          if (otherPool.length === 0) return;
+          let bestOther = null;
+          let bestScore = -9999;
+          otherPool.forEach(o => {
+              if (usedOtherIds.has(o.id)) return;
+              const kind = t4_recItemMatchesAmt(o, imgIt.amount);
+              if (!kind) return;
+              const dirBonus = (o.direction === imgIt.direction) ? 50 : 0;
+              const sc = t4_recScorePair(imgIt, o, kind) + dirBonus;
+              if (sc > bestScore) {
+                  bestScore = sc;
+                  bestOther = o;
+              }
+          });
+          if (bestOther) {
+              usedOtherIds.add(bestOther.id);
+              imgIt.possibleExisting = bestOther;
           }
       });
 
@@ -41222,8 +41380,9 @@ function renderDebtReportTableWithFilters() {
 
       const partnerName = t4_recGetActivePartner();
       const appItems = t4_recGetAppDebtsForPartner();
-      const result = t4_recComputeMatches(imgItems, appItems);
-      window._t4RecState.lastResult = { partnerName, appItems, ...result };
+      const otherAppItems = t4_recGetOtherAppDebtsForPartner(partnerName, appItems.map(a => a.id));
+      const result = t4_recComputeMatches(imgItems, appItems, otherAppItems);
+      window._t4RecState.lastResult = { partnerName, appItems, otherAppItems, ...result };
 
       const imgNet = imgItems.reduce((s, it) => s + (it.direction === 'THU' ? it.amount : -it.amount), 0);
       const appNet = appItems.reduce((s, it) => s + (it.direction === 'THU' ? it.amount : -it.amount), 0);
@@ -41318,6 +41477,11 @@ function renderDebtReportTableWithFilters() {
                         <button type="button" onclick="t4_recDeleteParsedItem('${it.id}')" title="Xóa dòng này khỏi kết quả đọc" class="text-slate-400 hover:text-rose-600 px-1.5 py-1 text-xs font-bold cursor-pointer">✕</button>
                       </div>
                     </div>
+                    ${it.possibleExisting ? `
+                    <div class="mt-0.5 ml-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[9.5px] text-amber-900 flex items-center justify-between gap-1.5">
+                      <span class="truncate">🔎 <b>Có thể đã nhập</b> (ngoài bộ lọc${it.possibleExisting.isDone ? ' · Đã TT' : ''}): ${t4_recEscHtml(it.possibleExisting.description)} (${t4_recEscHtml(it.possibleExisting.date || '—')})</span>
+                      <button type="button" onclick="if(typeof openEditDebtModal==='function') openEditDebtModal('${it.possibleExisting.id}')" class="text-amber-800 underline font-bold shrink-0 cursor-pointer">Xem</button>
+                    </div>` : ''}
                   </div>`;
               }).join('');
           }
@@ -41377,14 +41541,35 @@ function renderDebtReportTableWithFilters() {
               elMatchList.innerHTML = '<div class="text-center py-2 text-[11px] text-slate-400">Chưa có khoản nào khớp tự động.</div>';
           } else {
               elMatchList.innerHTML = result.matched.map(pair => {
-                  const isThu = pair.img.direction === 'THU';
+                  const dir = pair.direction || pair.img.direction;
+                  const isThu = dir === 'THU';
+                  const amt = pair.amount || pair.img.amount;
+                  const imgsArr = Array.isArray(pair.imgs) ? pair.imgs : [pair.img];
+                  const appsArr = Array.isArray(pair.apps) ? pair.apps : [pair.app];
+                  let badge = '';
+                  if (pair.matchType === 'GROUP_APP') {
+                      badge = `<span class="text-[8.5px] font-black px-1.5 py-0.2 rounded bg-teal-100 text-teal-800 border border-teal-200 shrink-0">Gom ${appsArr.length}↔1</span>`;
+                  } else if (pair.matchType === 'GROUP_IMG') {
+                      badge = `<span class="text-[8.5px] font-black px-1.5 py-0.2 rounded bg-sky-100 text-sky-800 border border-sky-200 shrink-0">Gom 1↔${imgsArr.length}</span>`;
+                  } else if (pair.matchedByOrig) {
+                      badge = `<span class="text-[8.5px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200 shrink-0">Khớp gốc · còn nợ ${(pair.app.amount || 0).toLocaleString('en-US')} ¥</span>`;
+                  }
+                  const imgLabel = imgsArr.length > 1
+                      ? imgsArr.map(x => `${t4_recEscHtml(x.description)} (${x.amount.toLocaleString('en-US')} ¥)`).join(' + ')
+                      : `${t4_recEscHtml(pair.img.description)} <span class="text-slate-400 font-normal">(${t4_recEscHtml(pair.img.date || '—')})</span>`;
+                  const appLabel = appsArr.length > 1
+                      ? appsArr.map(x => `${t4_recEscHtml(x.description)} (${x.amount.toLocaleString('en-US')} ¥)`).join(' + ')
+                      : `${t4_recEscHtml(pair.app.description)} <span class="text-slate-400">(${t4_recEscHtml(pair.app.date || '—')})</span>`;
                   return `
                   <div class="pt-1.5 first:pt-0 flex items-center justify-between gap-2 text-[10.5px]">
-                    <div class="min-w-0 flex-1">
-                      <div class="font-bold text-slate-800 truncate">🖼️ ${t4_recEscHtml(pair.img.description)} <span class="text-slate-400 font-normal">(${t4_recEscHtml(pair.img.date || '—')})</span></div>
-                      <div class="text-[9.5px] text-emerald-700 truncate">📒 ${t4_recEscHtml(pair.app.description)} <span class="text-slate-400">(${t4_recEscHtml(pair.app.date || '—')})</span></div>
+                    <div class="min-w-0 flex-1 space-y-0.5">
+                      <div class="flex items-center gap-1 flex-wrap">
+                        ${badge}
+                        <span class="font-bold text-slate-800 truncate">🖼️ ${imgLabel}</span>
+                      </div>
+                      <div class="text-[9.5px] text-emerald-700 truncate">📒 ${appLabel}</div>
                     </div>
-                    <div class="font-black text-xs shrink-0 ${isThu ? 'text-emerald-600' : 'text-rose-600'}">${isThu ? '+' : '-'}${pair.img.amount.toLocaleString('en-US')} ¥</div>
+                    <div class="font-black text-xs shrink-0 ${isThu ? 'text-emerald-600' : 'text-rose-600'}">${isThu ? '+' : '-'}${amt.toLocaleString('en-US')} ¥</div>
                   </div>`;
               }).join('');
           }
@@ -41546,7 +41731,8 @@ function renderDebtReportTableWithFilters() {
       if (last.missingInApp.length > 0) {
           lines.push(`\n⚠️ Có trên ảnh nhưng sổ em chưa ghi (${last.missingInApp.length}):`);
           last.missingInApp.forEach(it => {
-              lines.push(`  - ${it.date ? it.date + ' | ' : ''}${it.description}: ${it.direction === 'THU' ? '+' : '-'}${it.amount.toLocaleString('en-US')} ¥`);
+              const dupHint = it.possibleExisting ? ` [Có thể đã nhập ngoài bộ lọc${it.possibleExisting.isDone ? '/Đã TT' : ''}: ${it.possibleExisting.date || '—'}]` : '';
+              lines.push(`  - ${it.date ? it.date + ' | ' : ''}${it.description}: ${it.direction === 'THU' ? '+' : '-'}${it.amount.toLocaleString('en-US')} ¥${dupHint}`);
           });
       }
       if (last.dirMismatched.length > 0) {
