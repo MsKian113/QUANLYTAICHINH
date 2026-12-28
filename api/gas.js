@@ -6559,40 +6559,98 @@ async function ensureKianEmailSyncSchema(sql, dbKey) {
   }
 }
 
-const SYSTEM_GEMINI_KEY = process.env.GEMINI_API_KEY || "";
+const SYSTEM_GEMINI_KEY = String(process.env.GEMINI_API_KEY || "").trim();
 
 const GAS_GEMINI_MODELS = ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-3-flash-preview'];
 
+function formatGeminiFailureMessage(gRes, suffix = '') {
+  const status = gRes?.status || 500;
+  const rawErr = String(gRes?.error || '').trim();
+  const reason = String(gRes?.reason || '').trim().toUpperCase();
+  const lowErr = rawErr.toLowerCase();
+  if (reason === 'API_KEY_INVALID' || lowErr.includes('api key not valid') || lowErr.includes('api key expired')) {
+    return 'GEMINI_API_KEY không hợp lệ hoặc đã hết hạn (HTTP ' + status + '). Vui lòng cập nhật GEMINI_API_KEY trên Vercel!';
+  }
+  if (lowErr.includes('user location is not supported')) {
+    return 'Khu vực máy chủ Vercel không được Gemini AI hỗ trợ (HTTP ' + status + ').';
+  }
+  if (rawErr) {
+    const shortErr = rawErr.length > 160 ? rawErr.slice(0, 160) + '...' : rawErr;
+    return 'Lỗi kết nối Gemini AI (' + status + '): ' + shortErr;
+  }
+  return 'Lỗi kết nối Gemini AI (' + status + ')' + (suffix || '');
+}
+
 async function callGasGeminiParts(apiKey, parts, temperature = 0.1) {
-  if (!apiKey) return { ok: false, status: 401, text: '' };
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) return { ok: false, status: 401, text: '', error: 'Thiếu biến môi trường GEMINI_API_KEY trên Vercel!', reason: 'MISSING_API_KEY' };
   let lastStatus = 500;
+  let lastError = '';
+  let lastReason = '';
   for (const model of GAS_GEMINI_MODELS) {
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: {
-            temperature,
-            responseMimeType: "application/json"
-          }
-        })
-      });
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+      const callOnce = async (useJsonMime) => {
+        const generationConfig = useJsonMime
+          ? { temperature, responseMimeType: "application/json" }
+          : { temperature };
+        return await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts }],
+            generationConfig
+          })
+        });
+      };
+
+      let resp = await callOnce(true);
       lastStatus = resp.status;
       if (resp.ok) {
         const resJson = await resp.json();
         const text = resJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
         if (text) return { ok: true, status: 200, text };
+        lastError = 'AI trả về nội dung rỗng';
       } else {
-        console.error(`[gas.js] Gemini ${model} HTTP ${resp.status}`);
+        const errText = await resp.text().catch(() => '');
+        let errJson = null;
+        try { errJson = JSON.parse(errText); } catch (_) {}
+        lastError = String(errJson?.error?.message || errText || '').trim();
+        lastReason = String(
+          errJson?.error?.details?.find?.(d => d && d.reason)?.reason ||
+          errJson?.error?.status ||
+          ''
+        ).trim();
+        console.error(`[gas.js] Gemini ${model} HTTP ${resp.status}:`, lastReason, lastError.slice(0, 300));
+
+        // Nếu lỗi do key không hợp lệ / hết hạn / sai vùng thì dừng luôn, không thử lặp vô ích
+        const lowErr = lastError.toLowerCase();
+        if (
+          lastReason.toUpperCase() === 'API_KEY_INVALID' ||
+          lowErr.includes('api key not valid') ||
+          lowErr.includes('api key expired') ||
+          lowErr.includes('user location is not supported')
+        ) {
+          break;
+        }
+
+        // Thử lại bỏ responseMimeType nếu model báo không hỗ trợ JSON mode
+        if (resp.status === 400 && (lowErr.includes('response_mime_type') || lowErr.includes('responsemimetype') || lowErr.includes('json mode'))) {
+          resp = await callOnce(false);
+          lastStatus = resp.status;
+          if (resp.ok) {
+            const resJson2 = await resp.json();
+            const text2 = resJson2?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+            if (text2) return { ok: true, status: 200, text: text2 };
+          }
+        }
       }
     } catch (e) {
-      console.error(`[gas.js] Gemini ${model} error:`, e?.message || e);
+      lastError = e?.message || String(e);
+      console.error(`[gas.js] Gemini ${model} error:`, lastError);
     }
   }
-  return { ok: false, status: lastStatus, text: '' };
+  return { ok: false, status: lastStatus, text: '', error: lastError, reason: lastReason };
 }
 
 function fallbackParseOrderEmail(rawText, subject, fromAddr) {
@@ -9733,24 +9791,28 @@ Trả về mảng JSON thuần túy (không kèm markdown):
             } else {
               const gRes = await callGasGeminiParts(SYSTEM_GEMINI_KEY, [{ text: buildStatementPrompt(rawText.slice(0, 32000)) }], 0.1);
               if (!gRes.ok) {
-                return res.status(200).json({ success: false, message: 'Lỗi kết nối Gemini AI (' + gRes.status + ')' });
+                return res.status(200).json({ success: false, message: formatGeminiFailureMessage(gRes) });
               }
               rawList = parseAiJsonList(gRes.text);
             }
           } else {
             const contentsParts = [];
             if (fileData && fileData.base64) {
-              contentsParts.push({
-                inlineData: {
-                  mimeType: fileData.mimeType || 'application/pdf',
-                  data: fileData.base64
-                }
-              });
+              const cleanB64 = String(fileData.base64).replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+              const cleanMime = String(fileData.mimeType || 'application/pdf').trim().toLowerCase().replace(/^image\/jpg$/, 'image/jpeg');
+              if (cleanB64) {
+                contentsParts.push({
+                  inlineData: {
+                    mimeType: cleanMime,
+                    data: cleanB64
+                  }
+                });
+              }
             }
             contentsParts.push({ text: buildStatementPrompt('') });
             const gRes = await callGasGeminiParts(SYSTEM_GEMINI_KEY, contentsParts, 0.1);
             if (!gRes.ok) {
-              return res.status(200).json({ success: false, message: 'Lỗi kết nối Gemini AI (' + gRes.status + ')' });
+              return res.status(200).json({ success: false, message: formatGeminiFailureMessage(gRes) });
             }
             rawList = parseAiJsonList(gRes.text);
           }
@@ -9873,18 +9935,25 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         try {
           const contentsParts = [];
           validImages.forEach(img => {
-            contentsParts.push({
-              inlineData: {
-                mimeType: img.mimeType || 'image/jpeg',
-                data: img.base64
-              }
-            });
+            const cleanB64 = String(img.base64 || '').replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+            const cleanMime = String(img.mimeType || 'image/jpeg').trim().toLowerCase().replace(/^image\/jpg$/, 'image/jpeg');
+            if (cleanB64) {
+              contentsParts.push({
+                inlineData: {
+                  mimeType: cleanMime,
+                  data: cleanB64
+                }
+              });
+            }
           });
+          if (contentsParts.length === 0 && !rawText) {
+            return res.status(200).json({ success: false, message: 'Dữ liệu hình ảnh không hợp lệ (rỗng). Vui lòng chọn lại ảnh JPG/PNG!' });
+          }
           contentsParts.push({ text: prompt });
 
           const gRes = await callGasGeminiParts(SYSTEM_GEMINI_KEY, contentsParts, 0.1);
           if (!gRes.ok) {
-            return res.status(200).json({ success: false, message: 'Lỗi kết nối Gemini AI (' + gRes.status + '). Vui lòng thử lại!' });
+            return res.status(200).json({ success: false, message: formatGeminiFailureMessage(gRes, '. Vui lòng thử lại!') });
           }
 
           let text = String(gRes.text || '').trim();
