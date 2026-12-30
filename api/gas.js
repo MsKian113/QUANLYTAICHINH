@@ -7751,14 +7751,55 @@ function calculateTripBalancesAndSettlements(group, expenses) {
       }
     }
 
-    // Xác định phần phải trả của từng thành viên
+    // Xác định phần phải trả của từng thành viên (chỉ đọc customAmount ở chế độ CUSTOM / FIXED_KIDS_EQUAL_ADULT)
+    const expSplitType = String(exp.split_type || exp.splitType || 'WEIGHT').toUpperCase();
     const parts = Array.isArray(exp.participants) ? exp.participants : [];
     let matchedOwed = 0;
-    if (parts.length > 0) {
+
+    if (expSplitType === 'CUSTOM' && parts.length > 0) {
       parts.forEach(p => {
         const mId = p.memberId || p.id;
         const mem = members.find(m => m.id === mId || String(m.name || '').toLowerCase() === String(p.name || '').toLowerCase());
-        const pAmt = Number(p.calculatedAmount || p.customAmount || 0);
+        const pAmt = Number(p.customAmount || p.calculatedAmount || 0);
+        if (mem && pAmt > 0) {
+          owedMap[mem.id] = (owedMap[mem.id] || 0) + pAmt;
+          matchedOwed += pAmt;
+        }
+      });
+    } else if (expSplitType === 'FIXED_KIDS_EQUAL_ADULT' && parts.length > 0) {
+      const extra = exp.extra_options || exp.extraOptions || {};
+      const kidAmt = Number(extra.fixedChildAmount) || 3000;
+      let kidsTotal = 0;
+      const adults = [];
+      parts.forEach(p => {
+        const mId = p.memberId || p.id;
+        const mem = members.find(m => m.id === mId || String(m.name || '').toLowerCase() === String(p.name || '').toLowerCase());
+        if (!mem) return;
+        const pType = String(mem.type || p.type || 'ADULT').toUpperCase();
+        if (pType === 'CHILD' || pType === 'BABY') {
+          const cAmt = (p.customAmount !== null && p.customAmount !== undefined) ? Number(p.customAmount) : (pType === 'CHILD' ? kidAmt : 0);
+          owedMap[mem.id] = (owedMap[mem.id] || 0) + cAmt;
+          kidsTotal += cAmt;
+          matchedOwed += cAmt;
+        } else {
+          adults.push(mem);
+        }
+      });
+      const remAdult = Math.max(0, amt - kidsTotal);
+      if (adults.length > 0) {
+        const share = Math.floor(remAdult / adults.length);
+        const rem = remAdult - (share * adults.length);
+        adults.forEach((m, idx) => {
+          const s = share + (idx === 0 ? rem : 0);
+          owedMap[m.id] = (owedMap[m.id] || 0) + s;
+          matchedOwed += s;
+        });
+      }
+    } else if (parts.length > 0 && expSplitType !== 'WEIGHT' && expSplitType !== 'EQUAL' && expSplitType !== 'PERCENT') {
+      parts.forEach(p => {
+        const mId = p.memberId || p.id;
+        const mem = members.find(m => m.id === mId || String(m.name || '').toLowerCase() === String(p.name || '').toLowerCase());
+        const pAmt = Number(p.calculatedAmount || 0);
         if (mem && pAmt > 0) {
           owedMap[mem.id] = (owedMap[mem.id] || 0) + pAmt;
           matchedOwed += pAmt;

@@ -45626,8 +45626,9 @@ function renderDebtReportTableWithFilters() {
     rows.forEach(r => {
       const cb = r.querySelector('.part-check');
       if (cb && cb.checked) {
-        const rawCustom = r.querySelector('.part-custom').value.trim();
-        const customAmt = (rawCustom !== '' && !isNaN(Number(rawCustom))) ? Number(rawCustom) : null;
+        const isCustomMode = (mode === 'CUSTOM' || mode === 'FIXED_KIDS_EQUAL_ADULT');
+        const rawCustom = isCustomMode ? r.querySelector('.part-custom').value.trim() : '';
+        const customAmt = (isCustomMode && rawCustom !== '' && !isNaN(Number(rawCustom))) ? Number(rawCustom) : null;
         participants.push({
           memberId: cb.getAttribute('data-member-id'),
           name: cb.getAttribute('data-member-name'),
