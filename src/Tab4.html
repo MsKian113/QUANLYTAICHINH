@@ -706,14 +706,14 @@
         </div>
         <div id="q21-f1-fields" class="space-y-1.5">
           <div class="flex bg-emerald-50/90 p-0.5 rounded-lg gap-0.5">
-            <button type="button" id="q21-f1-btn-debt" onclick="t4_setQuy21F1Mode('debt')" class="flex-1 py-0.5 rounded-md text-[10px] font-bold bg-white text-emerald-800 shadow-2xs cursor-pointer transition">🤝 Ghi nợ 1F</button>
+            <button type="button" id="q21-f1-btn-debt" onclick="t4_setQuy21F1Mode('debt')" class="flex-1 py-0.5 rounded-md text-[10px] font-bold bg-white text-emerald-800 shadow-2xs cursor-pointer transition">🤝 Nợ Tuyết Anh</button>
             <button type="button" id="q21-f1-btn-wallet" onclick="t4_setQuy21F1Mode('wallet')" class="flex-1 py-0.5 rounded-md text-[10px] font-bold text-emerald-700/70 cursor-pointer transition">💵 Vào ví</button>
           </div>
           <input type="hidden" id="q21-f1-mode" value="debt" />
           <div class="grid grid-cols-2 gap-1.5">
             <input type="text" id="q21-f1-amount" value="70,000" inputmode="decimal" placeholder="¥ 1F đóng Quỹ 21" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-emerald-700 text-right outline-none focus:border-emerald-500 focus:bg-white" />
             <div id="q21-f1-partner-wrap" class="relative z-20">
-              <input type="text" id="q21-f1-partner" autocomplete="off" value="1F" placeholder="Đối tác 1F..."
+              <input type="text" id="q21-f1-partner" autocomplete="off" value="Tuyết Anh" placeholder="Đối tác cấn trừ..."
                 oninput="renderSuggest('q21-f1-partner', 'partner', false)"
                 onclick="renderSuggest('q21-f1-partner', 'partner', true)"
                 onmousedown="renderSuggest('q21-f1-partner', 'partner', true)"
@@ -4093,7 +4093,7 @@ function renderDebtReportTableWithFilters() {
       const hintEl = document.getElementById('q21-f1-hint');
       if (hintEl) {
           hintEl.innerHTML = m === 'debt'
-              ? 'Tự ghi <b>Phải thu 1F</b> & cộng <b>Quỹ 21</b> — không đụng số dư ngân hàng cho đến khi 1F trả nợ.'
+              ? 'Tự ghi <b>Phải thu Tuyết Anh</b> & cộng <b>Quỹ 21</b> — không đụng số dư ngân hàng.'
               : 'Cộng trực tiếp vào ví nhận tiền & sổ <b>Quỹ 21</b>, không tính nhầm vào Thu nhập gia đình.';
       }
   }
@@ -4121,13 +4121,14 @@ function renderDebtReportTableWithFilters() {
   }
 
   function t4_computeQuy21Stats(partnerOverride, f1Override) {
-      let savedPartner = 'Quỹ 21', savedF1 = '1F';
+      let savedPartner = 'Quỹ 21', savedF1 = 'Tuyết Anh';
       try {
           savedPartner = localStorage.getItem('t4_quy21_partner') || 'Quỹ 21';
-          savedF1 = localStorage.getItem('t4_quy21_f1_partner') || '1F';
+          const rawSavedF1 = (localStorage.getItem('t4_quy21_f1_partner') || '').trim();
+          savedF1 = (!rawSavedF1 || rawSavedF1.toUpperCase() === '1F') ? 'Tuyết Anh' : rawSavedF1;
       } catch(e) {}
       const partnerName = String(partnerOverride || savedPartner || 'Quỹ 21').trim() || 'Quỹ 21';
-      const f1Name = String(f1Override || savedF1 || '1F').trim() || '1F';
+      const f1Name = String(f1Override || savedF1 || 'Tuyết Anh').trim() || 'Tuyết Anh';
       const pNorm = t4_q21Norm(partnerName);
       const f1Norm = t4_q21Norm(f1Name);
 
@@ -4176,7 +4177,7 @@ function renderDebtReportTableWithFilters() {
                   if (/(loan|住宅|ローン|nha )/.test(contentNorm)) done.loan = true;
                   if (/(internet|mang|wifi|wi-fi|光|nuro|softbank|docomo|jcom)/.test(contentNorm)) done.net = true;
               }
-          } else if (dPartner === f1Norm) {
+          } else if (dPartner === f1Norm || dPartner === '1f') {
               if ((loai === 'THU' || loai === 'CHO_VAY') && (contentNorm.includes(pNorm) || contentNorm.includes('quy 21') || contentNorm.includes('loan'))) {
                   done.f1 = true;
               }
@@ -4230,7 +4231,7 @@ function renderDebtReportTableWithFilters() {
 
   function t4_refreshQuy21ModalStatus(autoAdjustChecks = false) {
       const pName = document.getElementById('q21-partner')?.value || 'Quỹ 21';
-      const f1Name = document.getElementById('q21-f1-partner')?.value || '1F';
+      const f1Name = document.getElementById('q21-f1-partner')?.value || 'Tuyết Anh';
       const st = t4_computeQuy21Stats(pName, f1Name);
 
       const balEl = document.getElementById('q21-total-balance');
@@ -4397,7 +4398,8 @@ function renderDebtReportTableWithFilters() {
           savedLoanWallet = localStorage.getItem('t4_quy21_loan_wallet') || '';
           savedNetWallet = localStorage.getItem('t4_quy21_net_wallet') || '';
           savedF1Mode = localStorage.getItem('t4_quy21_f1_mode') || 'debt';
-          savedF1Partner = localStorage.getItem('t4_quy21_f1_partner') || '1F';
+          const rawSavedF1Partner = (localStorage.getItem('t4_quy21_f1_partner') || '').trim();
+          savedF1Partner = (!rawSavedF1Partner || rawSavedF1Partner.toUpperCase() === '1F') ? 'Tuyết Anh' : rawSavedF1Partner;
       } catch(e) {}
 
       const pEl = document.getElementById('q21-partner');
@@ -4415,7 +4417,7 @@ function renderDebtReportTableWithFilters() {
       const waterEl = document.getElementById('q21-water-amount');
       if (waterEl) waterEl.value = savedWaterAmt;
       const waterPayerEl = document.getElementById('q21-water-payer');
-      if (waterPayerEl) waterPayerEl.value = savedWaterPayer || savedF1Partner || '1F';
+      if (waterPayerEl) waterPayerEl.value = savedWaterPayer || savedF1Partner || 'Tuyết Anh';
 
       t4_setQuy21F1Mode(savedF1Mode);
 
@@ -4466,8 +4468,8 @@ function renderDebtReportTableWithFilters() {
       const doNet = Boolean(document.getElementById('q21-chk-net')?.checked);
       const doWater = Boolean(document.getElementById('q21-chk-water')?.checked);
       const f1Mode = document.getElementById('q21-f1-mode')?.value === 'wallet' ? 'wallet' : 'debt';
-      const f1Partner = String(document.getElementById('q21-f1-partner')?.value || '1F').trim() || '1F';
-      const waterPayer = String(document.getElementById('q21-water-payer')?.value || f1Partner || '1F').trim() || '1F';
+      const f1Partner = String(document.getElementById('q21-f1-partner')?.value || 'Tuyết Anh').trim() || 'Tuyết Anh';
+      const waterPayer = String(document.getElementById('q21-water-payer')?.value || f1Partner || 'Tuyết Anh').trim() || 'Tuyết Anh';
 
       if (!doFam && !doF1 && !doLoan && !doNet && !doWater) {
           showToast('⚠️ Vui lòng tích ít nhất 1 mục!', true);
