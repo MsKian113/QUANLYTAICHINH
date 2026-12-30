@@ -2184,10 +2184,28 @@
       if (document.getElementById('add-note')) document.getElementById('add-note').value = '';
       const addSourceEl = document.getElementById('add-source');
       if (addSourceEl) {
-          addSourceEl.value = '';
-          if (addSourceEl.dataset) {
-              addSourceEl.dataset.walletId = '';
-              addSourceEl.dataset.walletName = '';
+          const isChiDefault = (String(type || 'CHI').toUpperCase() !== 'THU');
+          if (isChiDefault) {
+              let cashWallet = null;
+              const pools = [window.t1_walletsData, window.SERVER_INITIAL_DATA && window.SERVER_INITIAL_DATA.wallets, window.TAB1_WALLETS, window.GLOBAL_WALLETS, window.ALL_WALLETS];
+              for (const arr of pools) {
+                  if (!Array.isArray(arr)) continue;
+                  cashWallet = arr.find(w => w && !w.is_deleted && !w.isDeleted && String(w.name || '').trim().toLowerCase() === 'tiền mặt')
+                      || arr.find(w => w && !w.is_deleted && !w.isDeleted && String(w.name || '').trim().toLowerCase().includes('tiền mặt'));
+                  if (cashWallet) break;
+              }
+              const cashName = cashWallet ? String(cashWallet.name || 'Tiền mặt').trim() : 'Tiền mặt';
+              addSourceEl.value = cashName;
+              if (addSourceEl.dataset) {
+                  addSourceEl.dataset.walletId = cashWallet ? String(cashWallet.id || '') : '';
+                  addSourceEl.dataset.walletName = cashName;
+              }
+          } else {
+              addSourceEl.value = '';
+              if (addSourceEl.dataset) {
+                  addSourceEl.dataset.walletId = '';
+                  addSourceEl.dataset.walletName = '';
+              }
           }
       }
       if (document.getElementById('add-statement-date')) document.getElementById('add-statement-date').value = '';
