@@ -17331,17 +17331,23 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           }
         }
 
-        // 2. Kết xuất các khoản bù trừ công nợ vào bảng debts (Tab 4)
+        // 2. Kết xuất công nợ theo số dư thực tế từng gia đình (so với nhà mình isMe/2F):
+        //    - Gia đình ứng dư (netBalance > 0, VD: C Kẹo +13,670) -> ghi TRA 13,670 (mình trả đủ phần họ ứng dư)
+        //    - Gia đình ứng thiếu (netBalance < 0, VD: C Giao -5,015) -> ghi THU 5,015 (mình thu đủ phần họ thiếu)
+        //    => Tổng THU - Tổng TRA luôn khớp tuyệt đối với netBalance của nhà mình (2F).
         const catRows = await sql`SELECT id, type, name FROM categories WHERE type IN ('PARTNER', 'FAMILY') ORDER BY id ASC`;
         let exportedCount = 0;
 
-        for (let i = 0; i < calcRes.settlements.length; i++) {
-          const stl = calcRes.settlements[i];
-          if (stl.amount <= 0) continue;
-          const toIsMe = stl.toIsMe;
-          const fromIsMe = stl.fromIsMe;
-          const targetPartnerName = toIsMe ? stl.fromName : (fromIsMe ? stl.toName : stl.fromName);
-          const loai = toIsMe ? 'THU' : (fromIsMe ? 'TRA' : 'THU');
+        const nonMeFamilies = Object.values(calcRes.familyMap || {}).filter(f => !f.isMe);
+        for (let i = 0; i < nonMeFamilies.length; i++) {
+          const fam = nonMeFamilies[i];
+          const netBal = Math.round(Number(fam.netBalance || 0));
+          if (netBal === 0) continue;
+
+          const targetPartnerName = String(fam.family || fam.repName || '').trim();
+          if (!targetPartnerName) continue;
+          const loai = netBal > 0 ? 'TRA' : 'THU';
+          const debtAmt = Math.abs(netBal);
 
           const matchedCat = catRows.find(c => {
             const cName = String(c.name || '').trim().toLowerCase();
@@ -17360,7 +17366,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
           if (existingDebt && existingDebt.length > 0) {
             await sql`
               UPDATE debts 
-              SET amount = ${stl.amount}, remaining_debt = ${stl.amount}, type = ${loai}, date = ${dateStr}, content = ${formattedNoiDung}, status = 'DANG_NO', note = ${debtNote}
+              SET amount = ${debtAmt}, remaining_debt = ${debtAmt}, type = ${loai}, date = ${dateStr}, content = ${formattedNoiDung}, status = 'DANG_NO', note = ${debtNote}
               WHERE id = ${existingDebt[0].id}
             `;
             exportedCount++;
@@ -17368,7 +17374,7 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
             const debtId = 'CN' + Date.now().toString().slice(-6) + String(exportedCount).padStart(2, '0') + Math.floor(10 + Math.random() * 90);
             await sql`
               INSERT INTO debts (id, date, name, partner_id, type, content, amount, remaining_debt, wallet_id, wallet_name, status, note)
-              VALUES (${debtId}, ${dateStr}, ${partnerId || targetPartnerName}, ${partnerId}, ${loai}, ${formattedNoiDung}, ${stl.amount}, ${stl.amount}, '', '', 'DANG_NO', ${debtNote})
+              VALUES (${debtId}, ${dateStr}, ${partnerId || targetPartnerName}, ${partnerId}, ${loai}, ${formattedNoiDung}, ${debtAmt}, ${debtAmt}, '', '', 'DANG_NO', ${debtNote})
             `;
             exportedCount++;
           }
