@@ -5140,56 +5140,52 @@ function renderDebtReportTableWithFilters() {
       const usedAppIds = new Set();
       const matched = [];
       const dirMismatched = [];
-      const missingInApp = [];
+      const dateMismatched = [];
+      let pending = imgItems.slice();
 
-      // Pass 1: Khớp đúng số tiền + đúng chiều (THU/TRA)
-      const unmatchedImgPass1 = [];
-      imgItems.forEach(imgIt => {
-          let bestIdx = -1;
-          let bestScore = -9999;
-          appItems.forEach((appIt, idx) => {
-              if (usedAppIds.has(appIt.id)) return;
-              if (appIt.amount === imgIt.amount && appIt.direction === imgIt.direction) {
-                  const sc = t4_recScorePair(imgIt, appIt);
-                  if (sc > bestScore) {
-                      bestScore = sc;
-                      bestIdx = idx;
-                  }
-              }
-          });
-          if (bestIdx >= 0) {
-              usedAppIds.add(appItems[bestIdx].id);
-              matched.push({ img: imgIt, app: appItems[bestIdx] });
-          } else {
-              unmatchedImgPass1.push(imgIt);
-          }
-      });
+      // 'same' = cùng ngày, 'blank' = một bên không có ngày, 'diff' = khác ngày
+      const dateState = (imgIt, appIt) => {
+          const imgMs = t4_recParseDateMs(imgIt.date);
+          if (!(imgMs > 0 && appIt.dateMs > 0)) return 'blank';
+          return new Date(imgMs).toDateString() === new Date(appIt.dateMs).toDateString() ? 'same' : 'diff';
+      };
 
-      // Pass 2: Khớp số tiền nhưng ngược chiều THU <-> TRA
-      unmatchedImgPass1.forEach(imgIt => {
-          let bestIdx = -1;
-          let bestScore = -9999;
-          appItems.forEach((appIt, idx) => {
-              if (usedAppIds.has(appIt.id)) return;
-              if (appIt.amount === imgIt.amount && appIt.direction !== imgIt.direction) {
+      const pass = (accept, bucket) => {
+          pending = pending.filter(imgIt => {
+              let best = null;
+              let bestScore = -Infinity;
+              appItems.forEach(appIt => {
+                  if (usedAppIds.has(appIt.id) || appIt.amount !== imgIt.amount || !accept(imgIt, appIt)) return;
                   const sc = t4_recScorePair(imgIt, appIt);
-                  if (sc > bestScore) {
-                      bestScore = sc;
-                      bestIdx = idx;
-                  }
-              }
+                  if (sc > bestScore) { bestScore = sc; best = appIt; }
+              });
+              if (!best) return true;
+              usedAppIds.add(best.id);
+              bucket.push({ img: imgIt, app: best });
+              return false;
           });
-          if (bestIdx >= 0) {
-              usedAppIds.add(appItems[bestIdx].id);
-              dirMismatched.push({ img: imgIt, app: appItems[bestIdx] });
-          } else {
-              missingInApp.push(imgIt);
-          }
-      });
+      };
+
+      const sameDir = (i, a) => i.direction === a.direction;
+      // Ưu tiên khoản trùng ngày trước, để dòng thiếu ngày không "giành" mất
+      pass((i, a) => sameDir(i, a) && dateState(i, a) === 'same', matched);
+      pass((i, a) => sameDir(i, a) && (dateState(i, a) === 'blank' || i.dateAccepted), matched);
+      // Cùng tiền, ngày hợp lệ, nhưng ngược chiều Thu/Trả
+      pass((i, a) => !sameDir(i, a) && (dateState(i, a) !== 'diff' || i.dateAccepted), dirMismatched);
+      // Cùng tiền nhưng khác ngày: chờ người dùng xác nhận
+      pass(() => true, dateMismatched);
 
       const onlyInApp = appItems.filter(a => !usedAppIds.has(a.id));
-      return { matched, dirMismatched, missingInApp, onlyInApp };
+      return { matched, dirMismatched, dateMismatched, missingInApp: pending, onlyInApp };
   }
+
+  function t4_recAcceptDate(itemId) {
+      const it = (window._t4RecState.parsedItems || []).find(x => x.id === itemId);
+      if (!it) return;
+      it.dateAccepted = true;
+      t4_recRecomputeAndRender();
+  }
+  window.t4_recAcceptDate = t4_recAcceptDate;
 
   function t4_recOnPartnerOrScopeChange() {
       if (window._t4RecState && window._t4RecState.parsedItems.length > 0) {
@@ -5244,11 +5240,11 @@ function renderDebtReportTableWithFilters() {
           if (!partnerName) {
               elBadge.innerText = 'Chọn đối tác để so';
               elBadge.className = 'text-[9.5px] font-black px-2 py-0.5 rounded-full bg-slate-200 text-slate-800';
-          } else if (result.missingInApp.length === 0 && result.onlyInApp.length === 0 && result.dirMismatched.length === 0 && diffNet === 0) {
+          } else if (result.missingInApp.length === 0 && result.onlyInApp.length === 0 && result.dirMismatched.length === 0 && result.dateMismatched.length === 0 && diffNet === 0) {
               elBadge.innerText = '✅ KHỚP 100%';
               elBadge.className = 'text-[9.5px] font-black px-2 py-0.5 rounded-full bg-emerald-400 text-slate-950';
           } else {
-              elBadge.innerText = `Lệch ${Math.abs(diffNet).toLocaleString('en-US')} ¥`;
+              elBadge.innerText = diffNet === 0 ? 'Cần kiểm tra' : `Lệch ${Math.abs(diffNet).toLocaleString('en-US')} ¥`;
               elBadge.className = 'text-[9.5px] font-black px-2 py-0.5 rounded-full bg-amber-400 text-slate-950';
           }
       }
@@ -5332,6 +5328,23 @@ function renderDebtReportTableWithFilters() {
           }).join('');
       }
 
+      // 1C. Cùng số tiền nhưng khác ngày
+      const secDate = document.getElementById('t4-rec-sec-datemismatch');
+      if (secDate) secDate.classList.toggle('hidden', result.dateMismatched.length === 0);
+      const elDateCount = document.getElementById('t4-rec-datemismatch-count');
+      if (elDateCount) elDateCount.innerText = String(result.dateMismatched.length);
+      const elDateList = document.getElementById('t4-rec-datemismatch-list');
+      if (elDateList) {
+          elDateList.innerHTML = result.dateMismatched.map(pair => `
+              <div class="pt-1.5 first:pt-0 flex items-center justify-between gap-2 text-[11px]">
+                <div class="min-w-0 flex-1">
+                  <div class="font-bold text-slate-800 truncate">${t4_recEscHtml(pair.img.description)} <span class="text-amber-700 font-black">(${pair.img.amount.toLocaleString('en-US')} ¥)</span></div>
+                  <div class="text-[9.5px] text-slate-500">Ảnh: ${t4_recEscHtml(pair.img.date)} ↔ Sổ mình: ${t4_recEscHtml(pair.app.date)} • ${t4_recEscHtml(pair.app.description)}</div>
+                </div>
+                <button type="button" onclick="t4_recAcceptDate('${pair.img.id}')" class="bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-bold px-2 py-1 rounded-lg cursor-pointer shrink-0">✔ Vẫn khớp</button>
+              </div>`).join('');
+      }
+
       // 2. Render Only in App
       const elOnlyCount = document.getElementById('t4-rec-onlyapp-count');
       const elOnlyList = document.getElementById('t4-rec-onlyapp-list');
@@ -5356,6 +5369,34 @@ function renderDebtReportTableWithFilters() {
           }
       }
 
+      // 4. Toàn bộ dòng theo đúng thứ tự ảnh + số dư lũy kế
+      const elOrder = document.getElementById('t4-rec-order-list');
+      if (elOrder) {
+          const status = new Map();
+          result.matched.forEach(p => status.set(p.img.id, '✅ Đã khớp'));
+          result.dirMismatched.forEach(p => status.set(p.img.id, '🔁 Lệch chiều'));
+          result.dateMismatched.forEach(p => status.set(p.img.id, '📅 Khác ngày'));
+          result.missingInApp.forEach(it => status.set(it.id, '⚠️ Sổ thiếu'));
+          elOrder.innerHTML = imgItems.map((it, i) => {
+              const signed = (it.sign || 1) * it.amount;
+              const hasBal = Number.isFinite(it.balance);
+              const prev = i > 0 ? imgItems[i - 1].balance : null;
+              // Số dư dòng này phải bằng số dư dòng trên cộng số tiền
+              const off = hasBal && Number.isFinite(prev) && prev + signed !== it.balance;
+              return `
+              <div class="py-1 flex items-center gap-2 text-[10.5px] ${off ? 'bg-rose-50' : ''}">
+                <div class="min-w-0 flex-1">
+                  <div class="font-bold text-slate-800 truncate">${t4_recEscHtml(it.description)}</div>
+                  <div class="text-[9.5px] text-slate-500">${t4_recEscHtml(it.date || '—')} • ${status.get(it.id) || ''}</div>
+                </div>
+                <div class="text-right shrink-0">
+                  <div class="font-black ${signed < 0 ? 'text-rose-600' : 'text-slate-800'}">${signed.toLocaleString('en-US')}</div>
+                  <div class="text-[9.5px] text-slate-500">${hasBal ? 'Dư ' + it.balance.toLocaleString('en-US') : ''}${off ? ' ⚠️ đáng lẽ ' + (prev + signed).toLocaleString('en-US') : ''}</div>
+                </div>
+              </div>`;
+          }).join('');
+      }
+
       // 3. Render Matched
       const elMatchCount = document.getElementById('t4-rec-matched-count');
       const elMatchList = document.getElementById('t4-rec-matched-list');
@@ -5372,7 +5413,7 @@ function renderDebtReportTableWithFilters() {
                       <div class="font-bold text-slate-800 truncate">🖼️ ${t4_recEscHtml(pair.img.description)} <span class="text-slate-400 font-normal">(${t4_recEscHtml(pair.img.date || '—')})</span></div>
                       <div class="text-[9.5px] text-emerald-700 truncate">📒 ${t4_recEscHtml(pair.app.description)} <span class="text-slate-400">(${t4_recEscHtml(pair.app.date || '—')})</span></div>
                     </div>
-                    <div class="font-black text-xs shrink-0 ${isThu ? 'text-emerald-600' : 'text-rose-600'}">${isThu ? '+' : '-'}${pair.img.amount.toLocaleString('en-US')} ¥</div>
+                    <div class="text-right shrink-0"><div class="font-black text-xs ${isThu ? 'text-emerald-600' : 'text-rose-600'}">${isThu ? '+' : '-'}${pair.img.amount.toLocaleString('en-US')} ¥</div><div class="text-[9px] font-black text-emerald-700">✅ Đã khớp</div></div>
                   </div>`;
               }).join('');
           }
@@ -5541,6 +5582,12 @@ function renderDebtReportTableWithFilters() {
           lines.push(`\n🔁 Khớp số tiền nhưng lệch chiều Thu/Trả (${last.dirMismatched.length}):`);
           last.dirMismatched.forEach(pair => {
               lines.push(`  - ${pair.img.description}: ${pair.img.amount.toLocaleString('en-US')} ¥ (Ảnh: ${pair.img.direction}, Sổ em: ${pair.app.direction})`);
+          });
+      }
+      if (last.dateMismatched.length > 0) {
+          lines.push(`\n📅 Cùng số tiền nhưng khác ngày (${last.dateMismatched.length}):`);
+          last.dateMismatched.forEach(pair => {
+              lines.push(`  - ${pair.img.description}: ${pair.img.amount.toLocaleString('en-US')} ¥ (Ảnh: ${pair.img.date}, Sổ em: ${pair.app.date})`);
           });
       }
       if (last.onlyInApp.length > 0) {

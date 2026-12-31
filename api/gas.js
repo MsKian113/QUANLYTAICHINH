@@ -10041,6 +10041,7 @@ QUY TẮC ĐỌC SỐ TIỀN & NGÀY THÁNG:
 2. Ngày tháng định dạng "YYYY-MM-DD":
    - Nếu chỉ có ngày/tháng (ví dụ "12/10", "10/5", "5-12", "12.10"), hãy hiểu theo ngữ cảnh tiếng Việt (DD/MM) trừ khi rõ ràng là kiểu Nhật (MM/DD như "10月12日" -> 10 là tháng, 12 là ngày). Dùng năm ${defaultYear} nếu không ghi năm.
    - Nếu dòng không có ngày tháng -> để "date": "".
+   - Bảng kiểu sổ cái có cột \"Số tiền\" và \"Số dư\": chỉ lấy \"Số tiền\", TUYỆT ĐỐI không lấy \"Số dư\" lũy kế. Dòng không ghi ngày thì KHÔNG tự chép ngày của dòng khác.
 3. Trích xuất ĐẦY ĐỦ tất cả các khoản mục trong TẤT CẢ các hình ảnh theo đúng thứ tự, không bỏ sót dòng nào. Nếu có nhiều ảnh chụp nối tiếp nhau, gộp thành 1 danh sách duy nhất (không nhân đôi dòng bị lặp ở mép ảnh).
 
 Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
@@ -10055,10 +10056,13 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
       "amount": 0,
       "direction": "TRA",
       "rawText": "Nguyên văn dòng đọc được trên ảnh",
-      "confidence": "high"
+      "confidence": "high",
+      "sign": "",
+      "balance": null
     }
   ]
-}`;
+}
+Trong đó "sign" là dấu IN TRÊN ẢNH ở cột số tiền ("-" nếu số âm, "+" nếu số dương), "balance" là số ở cột Số dư cùng dòng (null nếu ảnh không có cột này). Giữ đúng thứ tự dòng từ trên xuống.`;
 
         try {
           const contentsParts = [];
@@ -10115,6 +10119,8 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
               amount: amt,
               direction,
               rawText: String(it.rawText || '').trim(),
+              sign: String(it.sign || '').trim() === '-' ? -1 : 1,
+              balance: /\d/.test(String(it.balance ?? '')) ? Math.round(Number(String(it.balance).replace(/[^\d.-]/g, ''))) : null,
               confidence: String(it.confidence || 'high').toLowerCase()
             };
           }).filter(it => it.amount > 0);
