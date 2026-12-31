@@ -36311,6 +36311,42 @@ function doConfirmBatchPreOrdersPayment(itemIds, btnElem, customDate) {
 </div>
 </div>
 
+
+<!-- MODAL: GHÉP GỘP ĐỐI SOÁT ẢNH (ảnh gom 1 - sổ tách nhiều, hoặc ngược lại) -->
+<div id="modal-t4-rec-combine" class="modal-overlay">
+  <div class="modal-content rounded-2xl border-t-4 border-amber-500 !p-3.5 max-w-[420px] w-full max-h-[90vh] flex flex-col">
+    <div class="flex justify-between items-center mb-2 border-b pb-1.5 shrink-0">
+      <h3 class="text-xs font-black text-slate-900 flex items-center gap-1.5"><span>🔗</span><span>Ghép Gộp Đối Soát Ảnh</span></h3>
+      <button type="button" onclick="closeModal('modal-t4-rec-combine')" class="text-slate-400 font-bold text-base cursor-pointer hover:text-slate-600">&times;</button>
+    </div>
+    <div class="flex-1 overflow-y-auto space-y-2 pr-0.5 text-xs">
+      <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2">
+        <div class="flex justify-between items-center mb-1">
+          <span class="font-bold text-rose-900 text-[11px]">🖼️ Dòng trên ảnh chưa khớp:</span>
+          <span id="t4rc-img-total" class="font-mono font-black text-rose-700 text-xs">0 ¥</span>
+        </div>
+        <div id="t4rc-img-list" class="space-y-1 max-h-44 overflow-y-auto pr-1"></div>
+      </div>
+      <div class="bg-indigo-50/70 border border-indigo-200 rounded-xl p-2">
+        <div class="flex justify-between items-center mb-1">
+          <span class="font-bold text-indigo-900 text-[11px]">📒 Khoản trên sổ mình chưa khớp:</span>
+          <span id="t4rc-app-total" class="font-mono font-black text-indigo-700 text-xs">0 ¥</span>
+        </div>
+        <div id="t4rc-app-list" class="space-y-1 max-h-44 overflow-y-auto pr-1"></div>
+      </div>
+      <div class="p-2 rounded-xl border border-slate-200 bg-white space-y-1 text-[11px]">
+        <div class="flex justify-between items-center text-slate-600"><span>Tổng ảnh đã chọn (có dấu Thu/Trả):</span><span id="t4rc-sum-img" class="font-mono font-bold text-slate-800">0 ¥</span></div>
+        <div class="flex justify-between items-center text-slate-600"><span>Tổng sổ mình đã chọn (có dấu Thu/Trả):</span><span id="t4rc-sum-app" class="font-mono font-bold text-slate-800">0 ¥</span></div>
+        <div class="flex justify-between items-center pt-1 border-t border-dashed border-slate-200 font-bold"><span>Chênh lệch:</span><span id="t4rc-diff" class="font-mono font-black text-slate-400">Chưa chọn đủ 2 bên</span></div>
+      </div>
+    </div>
+    <div class="flex gap-2 pt-2.5 border-t mt-2 shrink-0">
+      <button type="button" onclick="closeModal('modal-t4-rec-combine')" class="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition cursor-pointer">Hủy Bỏ</button>
+      <button type="button" id="btn-t4rc-confirm" onclick="t4_recConfirmCombine()" disabled class="flex-1 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 disabled:pointer-events-none">🔗 Xác Nhận Ghép</button>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL: THANH TOÁN NỢ -->
 <div id="modal-pay-debt" class="modal-overlay">
 <div class="modal-content !overflow-visible rounded-2xl border-t-4 border-emerald-500 !p-4 max-w-[360px] w-full mb-16 shadow-2xl">
@@ -40801,6 +40837,7 @@ function renderDebtReportTableWithFilters() {
       reportedTotal: null,
       reportedTotalNote: '',
       summaryNote: '',
+      manualGroups: [], // [{ id, imgIds: [], appIds: [] }] ghép gộp thủ công 1-n / n-1
       lastResult: null
   };
 
@@ -41039,6 +41076,7 @@ function renderDebtReportTableWithFilters() {
       window._t4RecState.reportedTotal = null;
       window._t4RecState.reportedTotalNote = '';
       window._t4RecState.summaryNote = '';
+      window._t4RecState.manualGroups = [];
       window._t4RecState.lastResult = null;
       const hintEl = document.getElementById('t4-rec-hint');
       if (hintEl) hintEl.value = '';
@@ -41178,6 +41216,26 @@ function renderDebtReportTableWithFilters() {
       const dirMismatched = [];
       const dateMismatched = [];
       let pending = imgItems.slice();
+
+      // Ghép gộp thủ công (ảnh gom 1 dòng, sổ tách 2 khoản hoặc ngược lại):
+      // chỉ coi là khớp khi tổng có dấu 2 bên bằng nhau đúng từng ¥.
+      const signedOf = it => (it.direction === 'THU' ? it.amount : -it.amount);
+      (window._t4RecState.manualGroups || []).forEach(g => {
+          const gImgs = (g.imgIds || []).map(id => pending.find(x => x.id === id)).filter(Boolean);
+          const gApps = (g.appIds || []).map(id => appItems.find(x => String(x.id) === String(id) && !usedAppIds.has(x.id))).filter(Boolean);
+          if (gImgs.length !== (g.imgIds || []).length || gApps.length !== (g.appIds || []).length) return;
+          if (gImgs.length === 0 || gApps.length === 0) return;
+          const imgSum = gImgs.reduce((sum, x) => sum + signedOf(x), 0);
+          const appSum = gApps.reduce((sum, x) => sum + signedOf(x), 0);
+          if (imgSum !== appSum || imgSum === 0) return;
+          gApps.forEach(a => usedAppIds.add(a.id));
+          pending = pending.filter(x => !gImgs.includes(x));
+          matched.push({
+              groupId: g.id,
+              img: { id: gImgs[0].id, imgIds: gImgs.map(x => x.id), date: gImgs[0].date || '', description: gImgs.map(x => x.description).join(' + '), amount: Math.abs(imgSum), direction: imgSum >= 0 ? 'THU' : 'TRA' },
+              app: { id: gApps[0].id, appIds: gApps.map(x => x.id), date: gApps[0].date || '', description: gApps.map(x => x.description).join(' + '), amount: Math.abs(appSum), direction: appSum >= 0 ? 'THU' : 'TRA' }
+          });
+      });
 
       // 'same' = cùng ngày, 'blank' = một bên không có ngày, 'diff' = khác ngày
       const dateState = (imgIt, appIt) => {
@@ -41334,6 +41392,7 @@ function renderDebtReportTableWithFilters() {
                         ${it.rawText ? `<span class="text-[9.5px] text-slate-400 truncate max-w-[130px]" title="${t4_recEscHtml(it.rawText)}">“${t4_recEscHtml(it.rawText)}”</span>` : ''}
                       </div>
                       <div class="flex items-center gap-1 shrink-0">
+                        <button type="button" onclick="t4_recOpenCombine('${it.id}', null)" title="Ghép dòng ảnh này với 1 hoặc nhiều khoản trên sổ (gộp/tách)" class="bg-amber-500 hover:bg-amber-600 active:scale-95 text-white text-[10px] font-bold px-2 py-1 rounded-lg transition cursor-pointer">🔗 Ghép</button>
                         <button type="button" onclick="t4_recAddSingleToApp('${it.id}')" class="bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-[10px] font-bold px-2 py-1 rounded-lg transition cursor-pointer">➕ Thêm vào sổ</button>
                         <button type="button" onclick="t4_recDeleteParsedItem('${it.id}')" title="Xóa dòng này khỏi kết quả đọc" class="text-slate-400 hover:text-rose-600 px-1.5 py-1 text-xs font-bold cursor-pointer">✕</button>
                       </div>
@@ -41400,6 +41459,7 @@ function renderDebtReportTableWithFilters() {
                       <div class="text-[9.5px] text-slate-400">${t4_recEscHtml(a.date || '—')} ${a.isDone ? '• Đã TT' : ''}</div>
                     </div>
                     <div class="font-black text-xs shrink-0 ${isThu ? 'text-emerald-600' : 'text-rose-600'}">${isThu ? '+' : '-'}${a.amount.toLocaleString('en-US')} ¥</div>
+                    <button type="button" onclick="event.stopPropagation(); t4_recOpenCombine(null, '${a.id}')" title="Ghép khoản sổ này với 1 hoặc nhiều dòng trên ảnh (gộp/tách)" class="bg-amber-500 hover:bg-amber-600 active:scale-95 text-white text-[10px] font-bold px-2 py-1 rounded-lg transition cursor-pointer shrink-0">🔗 Ghép</button>
                   </div>`;
               }).join('');
           }
@@ -41409,7 +41469,7 @@ function renderDebtReportTableWithFilters() {
       const elOrder = document.getElementById('t4-rec-order-list');
       if (elOrder) {
           const status = new Map();
-          result.matched.forEach(p => status.set(p.img.id, '✅ Đã khớp'));
+          result.matched.forEach(p => (p.img.imgIds || [p.img.id]).forEach(id => status.set(id, p.groupId ? '🔗 Đã ghép gộp' : '✅ Đã khớp')));
           result.dirMismatched.forEach(p => status.set(p.img.id, '🔁 Lệch chiều'));
           result.dateMismatched.forEach(p => status.set(p.img.id, '📅 Khác ngày'));
           result.missingInApp.forEach(it => status.set(it.id, '⚠️ Sổ thiếu'));
@@ -41449,7 +41509,7 @@ function renderDebtReportTableWithFilters() {
                       <div class="font-bold text-slate-800 truncate">🖼️ ${t4_recEscHtml(pair.img.description)} <span class="text-slate-400 font-normal">(${t4_recEscHtml(pair.img.date || '—')})</span></div>
                       <div class="text-[9.5px] text-emerald-700 truncate">📒 ${t4_recEscHtml(pair.app.description)} <span class="text-slate-400">(${t4_recEscHtml(pair.app.date || '—')})</span></div>
                     </div>
-                    <div class="text-right shrink-0"><div class="font-black text-xs ${isThu ? 'text-emerald-600' : 'text-rose-600'}">${isThu ? '+' : '-'}${pair.img.amount.toLocaleString('en-US')} ¥</div><div class="text-[9px] font-black text-emerald-700">✅ Đã khớp</div></div>
+                    <div class="text-right shrink-0"><div class="font-black text-xs ${isThu ? 'text-emerald-600' : 'text-rose-600'}">${isThu ? '+' : '-'}${pair.img.amount.toLocaleString('en-US')} ¥</div><div class="text-[9px] font-black text-emerald-700">${pair.groupId ? '🔗 Đã ghép gộp' : '✅ Đã khớp'}</div>${pair.groupId ? `<button type="button" onclick="t4_recUngroup('${pair.groupId}')" class="text-[9px] font-bold text-amber-700 hover:text-amber-900 underline cursor-pointer">Tách ghép</button>` : ''}</div>
                   </div>`;
               }).join('');
           }
@@ -41534,7 +41594,7 @@ function renderDebtReportTableWithFilters() {
       return await t4_recCallApi('saveDebtTransaction', payload);
   }
 
-  async function t4_recAddSingleToApp(itemId) {
+  function t4_recAddSingleToApp(itemId) {
       const partnerName = t4_recGetActivePartner();
       if (!partnerName) {
           showToast('⚠️ Báo cáo đang gộp nhiều đối tác — hãy mở báo cáo của 1 đối tác cụ thể để thêm vào sổ!', true);
@@ -41545,18 +41605,23 @@ function renderDebtReportTableWithFilters() {
           showToast('⚠️ Số tiền phải lớn hơn 0!', true);
           return;
       }
-      showToast(`⏳ Đang thêm "${it.description}" (${it.amount.toLocaleString('en-US')} ¥)...`);
-      try {
-          const res = await t4_recSaveItemToDb(partnerName, it);
-          if (res && res.success) {
-              showToast(`✅ Đã thêm vào công nợ ${partnerName}!`);
-              if (typeof reloadTab4Data === 'function') reloadTab4Data(true);
-          } else {
-              showToast('❌ ' + (res?.message || 'Không thể lưu khoản nợ!'), true);
-          }
-      } catch (err) {
-          showToast('❌ Lỗi lưu khoản nợ: ' + (err.message || err), true);
+      // Mở popup Ghi Nợ Mới đã điền sẵn thông tin đọc từ ảnh để kiểm tra/sửa
+      // (ngày, đối tác, số tiền, nội dung, nguồn tiền) rồi mới bấm Thêm.
+      if (typeof openAddDebtModal !== 'function') {
+          showToast('⚠️ Không mở được popup thêm công nợ!', true);
+          return;
       }
+      openAddDebtModal(it.direction === 'THU' ? 'THU' : 'TRA');
+      const today = (typeof getTodayString === 'function') ? getTodayString() : new Date().toISOString().slice(0, 10);
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+      setVal('add-debt-date', it.date || today);
+      setVal('add-debt-name', partnerName);
+      setVal('add-debt-amount', it.amount);
+      setVal('add-debt-note', it.description || '');
+      const titleEl = document.getElementById('add-debt-title');
+      if (titleEl) titleEl.innerText = '➕ Thêm từ đối soát ảnh';
+      const submitBtn = document.getElementById('btn-add-debt-submit');
+      if (submitBtn) submitBtn.innerText = 'Thêm vào sổ';
   }
   window.t4_recAddSingleToApp = t4_recAddSingleToApp;
 
@@ -41591,6 +41656,97 @@ function renderDebtReportTableWithFilters() {
       }
   }
   window.t4_recAddAllMissingToApp = t4_recAddAllMissingToApp;
+
+
+  // ===== GHÉP GỘP THỦ CÔNG (giống Ghép Khớp Gộp bên đối soát thẻ ngân hàng) =====
+  window._t4RecCombineSel = { imgIds: new Set(), appIds: new Set() };
+
+  function t4_recOpenCombine(imgId, appId) {
+      const last = window._t4RecState.lastResult;
+      if (!last) return;
+      if ((last.missingInApp || []).length === 0) { showToast('⚠️ Không còn dòng ảnh nào chưa khớp để ghép!', true); return; }
+      if ((last.onlyInApp || []).length === 0) { showToast('⚠️ Không còn khoản sổ mình nào chưa khớp để ghép!', true); return; }
+      window._t4RecCombineSel = {
+          imgIds: new Set(imgId ? [imgId] : []),
+          appIds: new Set(appId ? [String(appId)] : [])
+      };
+      t4_recRenderCombine();
+      openModal('modal-t4-rec-combine');
+  }
+  window.t4_recOpenCombine = t4_recOpenCombine;
+
+  function t4_recCombineRow(kind, it, checked) {
+      const isThu = it.direction === 'THU';
+      const toggle = kind === 'img' ? `t4_recToggleCombine('img','${it.id}')` : `t4_recToggleCombine('app','${it.id}')`;
+      return `
+      <label class="flex items-center gap-1.5 px-2 py-1 rounded-lg border transition cursor-pointer ${checked ? 'bg-amber-100/70 border-amber-400 shadow-2xs' : 'bg-white border-slate-200 hover:bg-slate-50'} text-[11px]">
+        <input type="checkbox" onchange="${toggle}" ${checked ? 'checked' : ''} class="w-3.5 h-3.5 rounded border-slate-300 text-amber-600 cursor-pointer shrink-0" />
+        <span class="font-mono text-[10px] text-slate-500 font-bold shrink-0">${t4_recEscHtml(it.date || '—')}</span>
+        <span class="font-bold text-slate-800 truncate flex-1 min-w-0" title="${t4_recEscHtml(it.description)}">${t4_recEscHtml(it.description)}</span>
+        <span class="font-mono font-black text-[11px] shrink-0 ${isThu ? 'text-emerald-600' : 'text-rose-600'}">${isThu ? '+' : '-'}${it.amount.toLocaleString('en-US')} ¥</span>
+      </label>`;
+  }
+
+  function t4_recRenderCombine() {
+      const last = window._t4RecState.lastResult || {};
+      const sel = window._t4RecCombineSel;
+      const imgList = last.missingInApp || [];
+      const appList = last.onlyInApp || [];
+      const signedOf = it => (it.direction === 'THU' ? it.amount : -it.amount);
+      const imgEl = document.getElementById('t4rc-img-list');
+      const appEl = document.getElementById('t4rc-app-list');
+      if (imgEl) imgEl.innerHTML = imgList.map(it => t4_recCombineRow('img', it, sel.imgIds.has(it.id))).join('');
+      if (appEl) appEl.innerHTML = appList.map(it => t4_recCombineRow('app', it, sel.appIds.has(String(it.id)))).join('');
+      const sumImg = imgList.filter(it => sel.imgIds.has(it.id)).reduce((sum, it) => sum + signedOf(it), 0);
+      const sumApp = appList.filter(it => sel.appIds.has(String(it.id))).reduce((sum, it) => sum + signedOf(it), 0);
+      const setText = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+      setText('t4rc-img-total', t4_recFmtSignedYen(sumImg));
+      setText('t4rc-app-total', t4_recFmtSignedYen(sumApp));
+      setText('t4rc-sum-img', t4_recFmtSignedYen(sumImg));
+      setText('t4rc-sum-app', t4_recFmtSignedYen(sumApp));
+      const diffEl = document.getElementById('t4rc-diff');
+      const btn = document.getElementById('btn-t4rc-confirm');
+      const ready = sel.imgIds.size > 0 && sel.appIds.size > 0;
+      const diff = sumImg - sumApp;
+      if (diffEl) {
+          if (!ready) { diffEl.textContent = 'Chưa chọn đủ 2 bên'; diffEl.className = 'font-mono font-black text-slate-400'; }
+          else if (diff === 0) { diffEl.innerHTML = '🎉 Khớp chuẩn 100% (0 ¥)'; diffEl.className = 'font-mono font-black text-emerald-600'; }
+          else { diffEl.textContent = 'Lệch: ' + t4_recFmtSignedYen(diff); diffEl.className = 'font-mono font-black text-amber-600'; }
+      }
+      // Chỉ cho ghép khi tổng có dấu 2 bên bằng nhau đúng từng ¥
+      if (btn) btn.disabled = !(ready && diff === 0);
+  }
+  window.t4_recRenderCombine = t4_recRenderCombine;
+
+  function t4_recToggleCombine(kind, id) {
+      const sel = window._t4RecCombineSel;
+      const set = kind === 'img' ? sel.imgIds : sel.appIds;
+      const key = kind === 'img' ? id : String(id);
+      if (set.has(key)) set.delete(key); else set.add(key);
+      t4_recRenderCombine();
+  }
+  window.t4_recToggleCombine = t4_recToggleCombine;
+
+  function t4_recConfirmCombine() {
+      const sel = window._t4RecCombineSel;
+      if (sel.imgIds.size === 0 || sel.appIds.size === 0) return;
+      window._t4RecState.manualGroups = window._t4RecState.manualGroups || [];
+      window._t4RecState.manualGroups.push({
+          id: 'GRP_' + Date.now().toString(36),
+          imgIds: Array.from(sel.imgIds),
+          appIds: Array.from(sel.appIds)
+      });
+      closeModal('modal-t4-rec-combine');
+      t4_recRecomputeAndRender();
+      showToast('🔗 Đã ghép gộp khớp!');
+  }
+  window.t4_recConfirmCombine = t4_recConfirmCombine;
+
+  function t4_recUngroup(groupId) {
+      window._t4RecState.manualGroups = (window._t4RecState.manualGroups || []).filter(g => g.id !== groupId);
+      t4_recRecomputeAndRender();
+  }
+  window.t4_recUngroup = t4_recUngroup;
 
   function t4_recCopySummary() {
       const last = window._t4RecState.lastResult;
