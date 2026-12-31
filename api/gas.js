@@ -10110,7 +10110,15 @@ Trong đó "sign" là dấu IN TRÊN ẢNH ở cột số tiền ("-" nếu số
               isoDate = `${p[2]}-${p[1].padStart(2, '0')}-${p[0].padStart(2, '0')}`;
             }
             const dirRaw = String(it.direction || 'TRA').toUpperCase();
-            const direction = (dirRaw === 'THU' || dirRaw === 'CHO_VAY' || dirRaw === '+') ? 'THU' : 'TRA';
+            let direction = (dirRaw === 'THU' || dirRaw === 'CHO_VAY' || dirRaw === '+') ? 'THU' : 'TRA';
+            const signRaw = String(it.sign || '').trim();
+            const balanceVal = /\d/.test(String(it.balance ?? '')) ? Math.round(Number(String(it.balance).replace(/[^\d.-]/g, ''))) : null;
+            // Bảng có cột Số dư: chiều lấy theo DẤU IN TRÊN ẢNH, không suy theo nội dung.
+            // Sổ đối tác: '+' = số dư nợ của mình tăng = TRA, '-' = trừ nợ = THU. Sổ mình: ngược lại.
+            if (balanceVal !== null && (signRaw === '-' || signRaw === '+')) {
+              if (perspective === 'MY_BOOK') direction = signRaw === '-' ? 'TRA' : 'THU';
+              else if (perspective !== 'ALL_TRA' && perspective !== 'ALL_THU') direction = signRaw === '-' ? 'THU' : 'TRA';
+            }
             const amt = Math.abs(Math.round(Number(String(it.amount || 0).replace(/[^\d.-]/g, '')) || 0));
             return {
               id: 'IMG_DEBT_' + (idx + 1) + '_' + Date.now().toString(36),
@@ -10119,8 +10127,8 @@ Trong đó "sign" là dấu IN TRÊN ẢNH ở cột số tiền ("-" nếu số
               amount: amt,
               direction,
               rawText: String(it.rawText || '').trim(),
-              sign: String(it.sign || '').trim() === '-' ? -1 : 1,
-              balance: /\d/.test(String(it.balance ?? '')) ? Math.round(Number(String(it.balance).replace(/[^\d.-]/g, ''))) : null,
+              sign: signRaw === '-' ? -1 : (signRaw === '+' ? 1 : null),
+              balance: balanceVal,
               confidence: String(it.confidence || 'high').toLowerCase()
             };
           }).filter(it => it.amount > 0);

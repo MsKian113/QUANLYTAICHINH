@@ -41184,6 +41184,7 @@ function renderDebtReportTableWithFilters() {
               description: d.noidung || '(Không có nội dung)',
               amount: amt,
               direction: isThu ? 'THU' : 'TRA',
+              isCheckpoint: (typeof t4_isCheckpointDebtItem === 'function') ? t4_isCheckpointDebtItem(d) : String(d.id || '').startsWith('CN_CP_'),
               isDone,
               raw: d
           };
@@ -41210,12 +41211,38 @@ function renderDebtReportTableWithFilters() {
       return score;
   }
 
-  function t4_recComputeMatches(imgItems, appItems) {
+  function t4_recComputeMatches(imgItems, appItems, perspective) {
       const usedAppIds = new Set();
       const matched = [];
       const dirMismatched = [];
       const dateMismatched = [];
       let pending = imgItems.slice();
+      let checkpointInfo = null;
+
+      // Sổ mình chỉ còn 1 (hoặc vài) khoản MỐC CHỐT, còn ảnh là bảng biến động
+      // có cột Số dư: các dòng tới ngày chốt ĐÃ nằm trong mốc, không được báo
+      // thiếu/thêm nữa (thêm là trùng). Chỉ so SỐ DƯ CUỐI của ảnh với mốc,
+      // và chỉ dòng SAU ngày chốt mới là khoản thiếu thật.
+      const balances = imgItems.filter(x => Number.isFinite(x.balance));
+      if (appItems.length > 0 && appItems.every(a => a.isCheckpoint) && balances.length > 0 &&
+          perspective !== 'ALL_TRA' && perspective !== 'ALL_THU') {
+          const finalBalance = balances[balances.length - 1].balance;
+          const expectedAppNet = perspective === 'MY_BOOK' ? finalBalance : -finalBalance;
+          const appNetCp = appItems.reduce((sum, a) => sum + (a.direction === 'THU' ? a.amount : -a.amount), 0);
+          const cpDateMs = Math.max(...appItems.map(a => a.dateMs || 0));
+          const covered = pending.filter(x => !(t4_recParseDateMs(x.date) > cpDateMs));
+          const afterCp = pending.filter(x => t4_recParseDateMs(x.date) > cpDateMs);
+          checkpointInfo = { finalBalance, expectedAppNet, appNet: appNetCp, diff: expectedAppNet - appNetCp, coveredCount: covered.length, afterCount: afterCp.length };
+          if (covered.length > 0) {
+              appItems.forEach(a => usedAppIds.add(a.id));
+              matched.push({
+                  checkpointCovered: true,
+                  img: { id: covered[0].id, imgIds: covered.map(x => x.id), date: covered[covered.length - 1].date || '', description: covered.length + ' dòng trên ảnh đã nằm trong mốc chốt', amount: Math.abs(finalBalance), direction: expectedAppNet >= 0 ? 'THU' : 'TRA' },
+                  app: { id: appItems[0].id, date: appItems[0].date || '', description: appItems.map(a => a.description).join(' + '), amount: Math.abs(appNetCp), direction: appNetCp >= 0 ? 'THU' : 'TRA' }
+              });
+              pending = afterCp;
+          }
+      }
 
       // Ghép gộp thủ công (ảnh gom 1 dòng, sổ tách 2 khoản hoặc ngược lại):
       // chỉ coi là khớp khi tổng có dấu 2 bên bằng nhau đúng từng ¥.
@@ -41270,7 +41297,7 @@ function renderDebtReportTableWithFilters() {
       pass(() => true, dateMismatched);
 
       const onlyInApp = appItems.filter(a => !usedAppIds.has(a.id));
-      return { matched, dirMismatched, dateMismatched, missingInApp: pending, onlyInApp };
+      return { matched, dirMismatched, dateMismatched, missingInApp: pending, onlyInApp, checkpointInfo };
   }
 
   function t4_recAcceptDate(itemId) {
@@ -41300,12 +41327,13 @@ function renderDebtReportTableWithFilters() {
 
       const partnerName = t4_recGetActivePartner();
       const appItems = t4_recGetAppDebtsForPartner();
-      const result = t4_recComputeMatches(imgItems, appItems);
+      const perspective = document.getElementById('t4-rec-perspective')?.value || 'PARTNER_BOOK';
+      const result = t4_recComputeMatches(imgItems, appItems, perspective);
       window._t4RecState.lastResult = { partnerName, appItems, ...result };
 
       const imgNet = imgItems.reduce((s, it) => s + (it.direction === 'THU' ? it.amount : -it.amount), 0);
       const appNet = appItems.reduce((s, it) => s + (it.direction === 'THU' ? it.amount : -it.amount), 0);
-      const diffNet = imgNet - appNet;
+      const diffNet = result.checkpointInfo ? result.checkpointInfo.diff : (imgNet - appNet);
 
       const elPartner = document.getElementById('t4-rec-res-partner');
       const elBadge = document.getElementById('t4-rec-res-badge');
@@ -41335,7 +41363,7 @@ function renderDebtReportTableWithFilters() {
               elBadge.innerText = 'Chọn đối tác để so';
               elBadge.className = 'text-[9.5px] font-black px-2 py-0.5 rounded-full bg-slate-200 text-slate-800';
           } else if (result.missingInApp.length === 0 && result.onlyInApp.length === 0 && result.dirMismatched.length === 0 && result.dateMismatched.length === 0 && diffNet === 0) {
-              elBadge.innerText = '✅ KHỚP 100%';
+              elBadge.innerText = result.checkpointInfo ? '✅ KHỚP SỐ DƯ CUỐI' : '✅ KHỚP 100%';
               elBadge.className = 'text-[9.5px] font-black px-2 py-0.5 rounded-full bg-emerald-400 text-slate-950';
           } else {
               elBadge.innerText = diffNet === 0 ? 'Cần kiểm tra' : `Lệch ${Math.abs(diffNet).toLocaleString('en-US')} ¥`;
@@ -41345,7 +41373,11 @@ function renderDebtReportTableWithFilters() {
 
       // Kiểm tra tổng ghi trên ảnh (nếu AI đọc được dòng Tổng cộng)
       const repBox = document.getElementById('t4-rec-reported-total-box');
-      if (repBox) {
+      if (repBox && result.checkpointInfo) {
+          const cp = result.checkpointInfo;
+          repBox.innerHTML = `📌 <b>Sổ mình đang là mốc chốt</b> (${t4_recFmtSignedYen(cp.appNet)}), ảnh là bảng biến động — so theo <b>số dư cuối ${cp.finalBalance.toLocaleString('en-US')} ¥</b>: ${cp.diff === 0 ? '✅ khớp đúng mốc, ' + cp.coveredCount + ' dòng trên ảnh đã nằm trong mốc, <b>không thêm nữa kẻo trùng</b>.' : '⚠️ lệch ' + t4_recFmtSignedYen(cp.diff) + ' so với mốc.'}${cp.afterCount > 0 ? ' Có ' + cp.afterCount + ' dòng sau ngày chốt chưa có trên sổ.' : ''}`;
+          repBox.classList.remove('hidden');
+      } else if (repBox) {
           const repTotal = window._t4RecState.reportedTotal;
           const imgAbsSum = imgItems.reduce((s, it) => s + it.amount, 0);
           if (repTotal !== null && repTotal !== undefined) {
@@ -41469,7 +41501,7 @@ function renderDebtReportTableWithFilters() {
       const elOrder = document.getElementById('t4-rec-order-list');
       if (elOrder) {
           const status = new Map();
-          result.matched.forEach(p => (p.img.imgIds || [p.img.id]).forEach(id => status.set(id, p.groupId ? '🔗 Đã ghép gộp' : '✅ Đã khớp')));
+          result.matched.forEach(p => (p.img.imgIds || [p.img.id]).forEach(id => status.set(id, p.checkpointCovered ? '📌 Đã trong mốc chốt' : (p.groupId ? '🔗 Đã ghép gộp' : '✅ Đã khớp'))));
           result.dirMismatched.forEach(p => status.set(p.img.id, '🔁 Lệch chiều'));
           result.dateMismatched.forEach(p => status.set(p.img.id, '📅 Khác ngày'));
           result.missingInApp.forEach(it => status.set(it.id, '⚠️ Sổ thiếu'));
@@ -41509,7 +41541,7 @@ function renderDebtReportTableWithFilters() {
                       <div class="font-bold text-slate-800 truncate">🖼️ ${t4_recEscHtml(pair.img.description)} <span class="text-slate-400 font-normal">(${t4_recEscHtml(pair.img.date || '—')})</span></div>
                       <div class="text-[9.5px] text-emerald-700 truncate">📒 ${t4_recEscHtml(pair.app.description)} <span class="text-slate-400">(${t4_recEscHtml(pair.app.date || '—')})</span></div>
                     </div>
-                    <div class="text-right shrink-0"><div class="font-black text-xs ${isThu ? 'text-emerald-600' : 'text-rose-600'}">${isThu ? '+' : '-'}${pair.img.amount.toLocaleString('en-US')} ¥</div><div class="text-[9px] font-black text-emerald-700">${pair.groupId ? '🔗 Đã ghép gộp' : '✅ Đã khớp'}</div>${pair.groupId ? `<button type="button" onclick="t4_recUngroup('${pair.groupId}')" class="text-[9px] font-bold text-amber-700 hover:text-amber-900 underline cursor-pointer">Tách ghép</button>` : ''}</div>
+                    <div class="text-right shrink-0"><div class="font-black text-xs ${isThu ? 'text-emerald-600' : 'text-rose-600'}">${isThu ? '+' : '-'}${pair.img.amount.toLocaleString('en-US')} ¥</div><div class="text-[9px] font-black text-emerald-700">${pair.checkpointCovered ? '📌 Đã trong mốc chốt' : (pair.groupId ? '🔗 Đã ghép gộp' : '✅ Đã khớp')}</div>${pair.groupId ? `<button type="button" onclick="t4_recUngroup('${pair.groupId}')" class="text-[9px] font-bold text-amber-700 hover:text-amber-900 underline cursor-pointer">Tách ghép</button>` : ''}</div>
                   </div>`;
               }).join('');
           }
