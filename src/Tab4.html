@@ -2644,7 +2644,6 @@
       const curM = d.getMonth(); // 0-indexed
       const fromInp = document.getElementById('ipt-rpt-from-date');
       const toInp = document.getElementById('ipt-rpt-to-date');
-      const chkFold = document.getElementById('chk-rpt-fold-prev');
 
       if (period === 'FROM_CHECKPOINT') {
           const cpIso = t4_findLatestCheckpointDateIso(window.CURRENT_REPORT_ALL_ITEMS || []);
@@ -2652,13 +2651,13 @@
           const dStr = String(d.getDate()).padStart(2, '0');
           if (fromInp) fromInp.value = cpIso || `${curY}-${mStr}-01`;
           if (toInp) toInp.value = `${curY}-${mStr}-${dStr}`;
-          if (chkFold) chkFold.checked = true;
+          window.T4_REPORT_FOLD_PREV = true;
       } else if (period === 'THIS_MONTH') {
           const mStr = String(curM + 1).padStart(2, '0');
           const dStr = String(d.getDate()).padStart(2, '0');
           if (fromInp) fromInp.value = `${curY}-${mStr}-01`;
           if (toInp) toInp.value = `${curY}-${mStr}-${dStr}`;
-          if (chkFold) chkFold.checked = true;
+          window.T4_REPORT_FOLD_PREV = true;
       } else if (period === 'LAST_MONTH') {
           const prevMonthDate = new Date(curY, curM, 0);
           const pY = prevMonthDate.getFullYear();
@@ -2666,11 +2665,11 @@
           const pLastD = String(prevMonthDate.getDate()).padStart(2, '0');
           if (fromInp) fromInp.value = `${pY}-${pM}-01`;
           if (toInp) toInp.value = `${pY}-${pM}-${pLastD}`;
-          if (chkFold) chkFold.checked = true;
+          window.T4_REPORT_FOLD_PREV = true;
       } else if (period === 'ALL') {
           if (fromInp) fromInp.value = '';
           if (toInp) toInp.value = '';
-          if (chkFold) chkFold.checked = false;
+          window.T4_REPORT_FOLD_PREV = false;
       }
       renderDebtReportTableWithFilters();
   }
@@ -2715,7 +2714,9 @@ function renderDebtReportTableWithFilters() {
 
       const fromVal = document.getElementById('ipt-rpt-from-date')?.value || '';
       const toVal = document.getElementById('ipt-rpt-to-date')?.value || '';
-      const foldPrev = document.getElementById('chk-rpt-fold-prev')?.checked !== false;
+      // Không còn nút tick Nợ tồn trên giao diện; trạng thái gom số dư đầu kỳ được giữ nội bộ
+      // và chuyển đổi đúng như checkbox cũ (mặc định bật, 'Tất cả'/báo cáo đã TT thì tắt).
+      const foldPrev = window.T4_REPORT_FOLD_PREV !== false;
       const includePaid = document.getElementById('chk-rpt-include-paid')?.checked === true;
 
       let fromTime = 0;
@@ -3079,7 +3080,6 @@ function renderDebtReportTableWithFilters() {
 
       const fromInp = document.getElementById('ipt-rpt-from-date');
       const toInp = document.getElementById('ipt-rpt-to-date');
-      const chkFold = document.getElementById('chk-rpt-fold-prev');
 
       if (autoIncludePaid && activeUnpaidItems.length === 0) {
           // Tìm ngày TT gần nhất để gom đúng đợt vừa thanh toán (VD: A Huân vừa TT 2 khoản ngày 18/12)
@@ -3103,11 +3103,11 @@ function renderDebtReportTableWithFilters() {
           }
           if (fromInp) fromInp.value = batchStartIso || '';
           if (toInp) toInp.value = batchStartIso ? todayStr : '';
-          if (chkFold) chkFold.checked = false;
+          window.T4_REPORT_FOLD_PREV = false;
       } else {
           if (fromInp) fromInp.value = latestCpIso || firstDayThisMonth;
           if (toInp) toInp.value = todayStr;
-          if (chkFold) chkFold.checked = true;
+          window.T4_REPORT_FOLD_PREV = true;
       }
 
       renderDebtReportTableWithFilters();
