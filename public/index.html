@@ -46885,6 +46885,10 @@ function renderDebtReportTableWithFilters() {
           t7_loadActiveGroupData(gId);
 
           if (typeof window.t1_clearAllLocalStatementCaches === 'function') window.t1_clearAllLocalStatementCaches();
+          try {
+            localStorage.removeItem('T2_CACHE_DATA_LATEST');
+            localStorage.removeItem('T4_CACHE_DATA_LATEST');
+          } catch(e) {}
           if (res.tab2Data && typeof applyTab2Data === 'function') {
             applyTab2Data(res.tab2Data);
             if (window.SERVER_INITIAL_DATA) window.SERVER_INITIAL_DATA.tab2 = res.tab2Data;
@@ -46892,8 +46896,9 @@ function renderDebtReportTableWithFilters() {
           } else if (window.SERVER_INITIAL_DATA) {
             window.SERVER_INITIAL_DATA.tab2 = null;
           }
-          if (typeof reloadTab2Data === 'function') reloadTab2Data();
+          if (typeof reloadTab2Data === 'function') reloadTab2Data(true);
           if (typeof reloadTab4Data === 'function') reloadTab4Data(true);
+          if (typeof reloadTab1Data === 'function') reloadTab1Data();
         } else {
           showToast(res ? res.message : "❌ Lỗi chốt nợ", true);
           t7_loadAllData(true);
