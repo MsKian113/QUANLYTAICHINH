@@ -3129,6 +3129,89 @@ async function upsertWalletLedgerEntry(sql, opts) {
   return ledId;
 }
 
+/**
+ * Bút toán ví cho khoản chi chia tiền (Tab 7) khi nhà mình là người ứng tiền:
+ * ghi 100% số tiền chi ra khỏi ví đã chọn (Tiền mặt, Resona, thẻ...) vào wallet_ledger
+ * với source_module='TripSplit' để đối soát sao kê không bị thiếu khoản này.
+ * Phần người khác nợ mình vẫn đi qua công nợ khi chốt nhóm, không ghi vào ví tại đây.
+ */
+async function findTripSplitLedgerEntry(sql, expenseId) {
+  const rows = await sql`
+    SELECT id, wallet_id, wallet_name, amount, direction, source_module, status, order_id
+    FROM wallet_ledger
+    WHERE order_id = ${expenseId}
+      AND source_module = 'TripSplit'
+      AND COALESCE(UPPER(status), '') NOT IN ('DELETED', 'CANCELLED', 'VOID', 'REVERSED')
+    ORDER BY id DESC
+    LIMIT 1
+  `.catch(() => []);
+  return rows[0] || null;
+}
+
+async function reverseTripSplitLedgerEntry(sql, ledgerRow) {
+  if (!ledgerRow) return;
+  const amt = Number(ledgerRow.amount || 0);
+  if (amt > 0 && (ledgerRow.wallet_id || ledgerRow.wallet_name)) {
+    await applyFamilyWalletDelta(sql, {
+      walletId: String(ledgerRow.wallet_id || '').trim(),
+      walletName: String(ledgerRow.wallet_name || '').trim(),
+      amount: amt,
+      isThu: false,
+      isPre: false,
+      sign: -1
+    });
+  }
+  await sql`UPDATE wallet_ledger SET status = 'DELETED', amount = 0 WHERE id = ${ledgerRow.id}`.catch(() => {});
+}
+
+async function recordTripSplitLedgerEntry(sql, { expenseId, date, description, amount, walletId, walletName, applyDelta }) {
+  const amt = Number(amount || 0);
+  if (!expenseId || amt <= 0 || (!walletId && !walletName)) return null;
+  let balanceAfter = 0;
+  let isCredit = false;
+  let resolvedWalletId = walletId;
+  let resolvedWalletName = walletName;
+  if (applyDelta) {
+    const res = await applyFamilyWalletDelta(sql, {
+      walletId,
+      walletName,
+      amount: amt,
+      isThu: false,
+      isPre: false,
+      sign: 1
+    });
+    if (!res.wallet) return null;
+    balanceAfter = res.balanceAfter;
+    isCredit = res.isCredit;
+    resolvedWalletId = String(res.wallet.id);
+    resolvedWalletName = String(res.wallet.name);
+  } else {
+    // Khoản cũ (trước khi có bút toán TripSplit) được sửa lại: chỉ bổ sung dòng sổ cái
+    // để đối soát thấy khoản chi, không trừ số dư lần nữa vì mốc chốt sao kê có thể đã hấp thụ nó.
+    const w = await findWalletByOrderName(sql, { walletId, walletName });
+    if (!w) return null;
+    balanceAfter = Number(w.current_balance || 0);
+    isCredit = String(w.type || '').toUpperCase() === 'CREDIT';
+    resolvedWalletId = String(w.id);
+    resolvedWalletName = String(w.name);
+  }
+  return upsertWalletLedgerEntry(sql, {
+    date,
+    statementDate: '',
+    walletId: resolvedWalletId,
+    walletName: resolvedWalletName,
+    eventType: 'GROUP_ADVANCE_CASH_OUT',
+    effectType: isCredit ? 'CARD_DEBT' : 'CASH',
+    amount: amt,
+    balanceAfter,
+    note: description ? `[Chia tiền] ${description}` : '[Chia tiền] Khoản chi nhóm',
+    orderId: expenseId,
+    status: 'POSTED',
+    direction: isCredit ? 'INCREASE' : 'OUT',
+    sourceModule: 'TripSplit'
+  });
+}
+
 function normalizeStatementDateIso(rawStmtDate) {
   const str = String(rawStmtDate || '').trim();
   if (!str) return '';
@@ -5977,6 +6060,10 @@ async function fetchWalletHistoryHelper(sql, targetWallet, walletNameFallback = 
       ORDER BY date DESC
     `;
     famRows.forEach(f => {
+      // Dòng "chi phí thực tế gia đình gánh chịu" khi chốt chia tiền chỉ để ghi nhận chi tiêu ở Tab 2;
+      // dòng tiền thật đã ghi ở bút toán TripSplit (100% tiền ứng) và công nợ, nên không tính vào sao kê ví
+      // (tránh trùng khi khoản chia tiền trả bằng Tiền mặt).
+      if (String(f.note || '').includes('Chi phí thực tế gia đình gánh chịu')) return;
       const fId = String(f.id || '').trim();
       const fPgId = String(f.payment_group_id || '').trim();
       if (fId && ledgerOrderIds.has(fId)) return;
@@ -17407,6 +17494,13 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
       case 'deleteSplitGroup': {
         const gId = String(args[0] || '').trim();
         if (gId) {
+          const grpExpRows = await sql`SELECT id FROM split_expenses WHERE group_id = ${gId}`.catch(() => []);
+          for (const grpExp of (grpExpRows || [])) {
+            const grpLedger = await findTripSplitLedgerEntry(sql, String(grpExp.id));
+            if (grpLedger) {
+              await reverseTripSplitLedgerEntry(sql, grpLedger);
+            }
+          }
           await sql`DELETE FROM split_groups WHERE id = ${gId}`;
           await sql`DELETE FROM split_expenses WHERE group_id = ${gId}`;
         }
@@ -17475,6 +17569,11 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
         const st = String(exp.status || 'ACTIVE').toUpperCase();
         const partsJson = JSON.stringify(exp.participants || []);
         const stlJson = JSON.stringify(exp.settlements || []);
+        const [oldSplitRows, oldTripLedger] = await Promise.all([
+          sql`SELECT id FROM split_expenses WHERE id = ${expId} LIMIT 1`.catch(() => []),
+          findTripSplitLedgerEntry(sql, expId)
+        ]);
+        const isNewSplitExpense = !oldSplitRows || oldSplitRows.length === 0;
 
         await sql`
           INSERT INTO split_expenses (id, group_id, date, description, amount, payer_id, payer_name, wallet_id, wallet_name, split_type, round_unit, status, participants, settlements)
@@ -17494,6 +17593,23 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
             participants = EXCLUDED.participants,
             settlements = EXCLUDED.settlements
         `;
+        // Đồng bộ bút toán ví: hoàn tác dòng TripSplit cũ (nếu có) rồi ghi dòng mới theo ví/số tiền hiện tại.
+        // Chọn "-- Không trừ ví --" (wallet rỗng) hoặc xóa khoản chi thì chỉ hoàn tác, không ghi dòng mới.
+        if (oldTripLedger) {
+          await reverseTripSplitLedgerEntry(sql, oldTripLedger);
+        }
+        // Khoản EXP_PG_* sinh từ hóa đơn hỗn hợp đã nằm trong bút toán payment group, không ghi TripSplit trùng.
+        if (st !== 'DELETED' && amt > 0 && (wId || wName) && !expId.startsWith('EXP_PG_')) {
+          await recordTripSplitLedgerEntry(sql, {
+            expenseId: expId,
+            date: dt,
+            description: desc,
+            amount: amt,
+            walletId: wId,
+            walletName: wName,
+            applyDelta: isNewSplitExpense || Boolean(oldTripLedger)
+          });
+        }
         if (exp.applyWeightsToAll === true && gId && sType === 'WEIGHT' && Array.isArray(exp.participants) && exp.participants.length > 0) {
           await sql`
             UPDATE split_expenses
@@ -17510,6 +17626,10 @@ Trả về JSON thuần túy đúng cấu trúc sau (không kèm markdown):
       case 'deleteSplitExpense': {
         const expId = String(args[0] || '').trim();
         if (expId) {
+          const oldTripLedger = await findTripSplitLedgerEntry(sql, expId);
+          if (oldTripLedger) {
+            await reverseTripSplitLedgerEntry(sql, oldTripLedger);
+          }
           await sql`DELETE FROM split_expenses WHERE id = ${expId}`;
         }
         return res.status(200).json({ success: true, message: 'Đã xóa chi phí!' });
